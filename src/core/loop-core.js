@@ -46,6 +46,7 @@
     noPrompt: "What should the loop send? Put the prompt after the interval",
     promptTooLong: `The prompt is too long (at most ${MAX_PROMPT} characters)`,
     badEvery: "`every` takes an interval like 5m, 90s, 2h or 1d",
+    untilBeforeFirst: "`until` comes before the first send (one interval from now), so the loop would never send; give a later `until` or a shorter `every`",
     noLoop: "No loop in this conversation",
     stopped: "🔁 Loop stopped",
     replaced: "🔁 The previous loop was replaced",
@@ -179,6 +180,11 @@
     return { v: 1, convId, prompt, everyMs, max, until, sent: 0, fails: 0, createdAt: now, nextAt: delayFirst ? now + everyMs : now };
   }
 
+  /** Would the loop's end time pass before its first send? (A delayFirst loop then never fires.) */
+  function endsBeforeFirst(loop) {
+    return loop.until != null && loop.nextAt > loop.until;
+  }
+
   /** What the agent tools report about a loop (times as ISO strings and the panel's local HH:MM). */
   function agentView(loop) {
     return {
@@ -271,6 +277,6 @@
     OUTCOMES, TEXT,
     clock, describeEvery, parseInterval, untilAt, parseArgs, startFromParts, agentView,
     loopKey, isLoopKey, convIdOfKey, alarmName, convIdOfAlarm, lockName,
-    createLoop, normalizeLoop, afterFire, alarmWhen, promptText, statusText, endedText, fireDecision,
+    createLoop, endsBeforeFirst, normalizeLoop, afterFire, alarmWhen, promptText, statusText, endedText, fireDecision,
   };
 });

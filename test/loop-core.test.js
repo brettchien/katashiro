@@ -194,6 +194,15 @@ test("createLoop delayFirst: the first send one interval out (an agent's own tur
   assert.equal(L.createLoop({ convId: "c1", everyMs: 5 * MIN, prompt: "p" }, NOW).nextAt, NOW);
 });
 
+test("endsBeforeFirst: a delayFirst loop whose until comes before its first send", () => {
+  const until = new Date(2026, 11, 1, 20, 5).getTime();   // local 20:05
+  const mk = (everyMs, opts, extra = { until }) => L.createLoop({ convId: "c1", everyMs, prompt: "p", ...extra }, NOW, opts);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN, { delayFirst: true })), true);
+  assert.equal(L.endsBeforeFirst(mk(5 * MIN, { delayFirst: true })), false);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN)), false);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN, { delayFirst: true }, {})), false);
+});
+
 test("agentView: what loop_status / loop_set report", () => {
   const loop = { ...L.createLoop({ convId: "c1", everyMs: 5 * MIN, prompt: "p", max: 4, until: new Date(2026, 11, 1, 22, 30).getTime() }, NOW), sent: 1, nextAt: new Date(2026, 11, 1, 20, 15).getTime() };
   assert.deepEqual(L.agentView(loop), {

@@ -119,7 +119,8 @@ until it is green" needs no typing from the user (Brett, 2026-12-01 21:50 TPE):
 - Same limits and parsing as `/loop` (`LoopCore.startFromParts`): `every` is `"10m"`-style, 1 minute
   to 1 day; `until` is `"HH:MM"` local.
 - The first send is **one interval after the user's yes**, not now: the agent's own turn is still
-  running, so a send now would only be skipped as busy.
+  running, so a send now would only be skipped as busy. An `until` that comes before that first
+  send is an error (checked before the card and again after the yes): the loop never sends past it.
 - The card shows the interval, the prompt (as plain text), `max` / `until`, the first send's time
   and the loop it replaces. A loop makes every send a new turn of the agent's — it spends the user's
   quota unattended — so the user says yes each time, like `canvas_delete` and `canvas_move`.

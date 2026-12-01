@@ -201,6 +201,7 @@ async function agentSetLoop(args, conn, st) {
   const a = LoopCore.startFromParts(args, now);
   if (a.action === "error") return { error: a.error };
   const loop = LoopCore.createLoop({ convId: conv.id, ...a }, now, { delayFirst: true });
+  if (LoopCore.endsBeforeFirst(loop)) return { error: LoopCore.TEXT.untilBeforeFirst };
   const old = panelLoops.get(conv.id);
   const answer = await confirmOutcome({
     title: `${conn.name} 要在這段對話設定 loop`,
@@ -218,9 +219,11 @@ async function agentSetLoop(args, conn, st) {
   const ok = answer === true || !!(answer && typeof answer === "object" && answer.ok === true);
   if (!ok) return { declined: (answer && typeof answer === "object" && answer.state) || "no" };
   if (!convs.has(conv.id)) return { error: "this conversation was closed while asking" };
+  if (conv.archiving) return { error: "this conversation is being archived" };
   // Due one interval after the yes, not after the call (the card may have waited).
   const at = Date.now();
   const fresh = { ...loop, createdAt: at, nextAt: at + loop.everyMs };
+  if (LoopCore.endsBeforeFirst(fresh)) return { error: LoopCore.TEXT.untilBeforeFirst };
   await startLoop(conv.id, fresh);
   panelLoops.set(conv.id, fresh);
   renderLoopUi();
