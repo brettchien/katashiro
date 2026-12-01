@@ -203,7 +203,9 @@ async function fireLoop(name) {
       const loop = LoopCore.normalizeLoop(got[key]);
       if (!loop) return;                                 // stopped meanwhile: the alarm was its last
       const entry = (got[indexKey] || {})[convId];
-      if (!entry || entry.archivedAt) { await chrome.storage.local.remove(key); return; }
+      // Removing a loop also clears its alarm: a fired one-shot alarm is already gone, but a fire not
+      // driven by that alarm (a re-armed one, the e2e) must not leave one behind.
+      if (!entry || entry.archivedAt) { await removeLoop(convId); return; }
       let outcome = "absent";
       try {
         const n = loop.sent + 1;
@@ -217,12 +219,17 @@ async function fireLoop(name) {
         await chrome.alarms.create(LoopCore.alarmName(convId), { when: LoopCore.alarmWhen(r.loop, now) });
         return;
       }
-      await chrome.storage.local.remove(key);
+      await removeLoop(convId);
       chrome.runtime.sendMessage({ type: LoopCore.ENDED_MSG, convId, text: LoopCore.endedText(r.ended, r.sent) }).catch(() => { /* no panel: nothing to tell */ });
     });
   } catch (e) {
     console.warn("Katashiro: a loop fire failed:", e);
   }
+}
+
+async function removeLoop(convId) {
+  await chrome.alarms.clear(LoopCore.alarmName(convId));
+  await chrome.storage.local.remove(LoopCore.loopKey(convId));
 }
 
 // On install / update / browser start: every stored loop has its alarm (an update, or an older
