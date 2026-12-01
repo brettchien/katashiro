@@ -26,6 +26,14 @@ try {
   console.warn("Katashiro: page-ask-core.js failed to load; the 💬 Ask agent menu is off:", e);
 }
 
+// /loop (ADR docs/adr/loop.md): the alarms that wake this worker for a loop's next send. A failure
+// to load leaves loops idle; everything else still runs.
+try {
+  importScripts("core/loop-core.js");
+} catch (e) {
+  console.warn("Katashiro: loop-core.js failed to load; /loop does not fire:", e);
+}
+
 chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((error) => console.error(error));
@@ -36,6 +44,7 @@ chrome.runtime.onInstalled.addListener(() => {
   removeIncognitoCanvases();
   migrateConversations().then(finishConversationDeletes);
   registerPageAskMenu();
+  reconcileLoopAlarms();
 });
 // Also on every browser start (#113 review): a cleanup cut short by the worker stopping is
 // finished without waiting for the next update.
@@ -43,6 +52,7 @@ chrome.runtime.onStartup.addListener(() => {
   removeIncognitoCanvases();
   migrateConversations().then(finishConversationDeletes);
   registerPageAskMenu();
+  reconcileLoopAlarms();
 });
 
 // §3.2: runs whenever a history:* key exists (an update, or what an older version wrote during a
@@ -171,4 +181,82 @@ async function collectPageAsk(info, tab) {
   } catch (_) { /* no storage.session: the message alone */ }
   chrome.runtime.sendMessage(payload).catch(() => { /* no panel open yet: it takes the stored copy */ });
   return payload;
+}
+
+// --- /loop (ADR docs/adr/loop.md) ----------------------------------------------------------------
+// Each loop has one one-shot alarm, `katashiro-loop:<convId>`. On a fire this worker asks the panels
+// to send (the one holding the conversation answers: sent / busy / failed), counts the outcome,
+// and re-arms the alarm for the next send — or removes the loop when it ended. No panel answering
+// (the panel closed, or no panel holds the conversation) is a silent skip (§2.4). An archived or
+// deleted conversation's loop is removed: loops live only in open conversations (§2.1).
+if (chrome.alarms && chrome.alarms.onAlarm) chrome.alarms.onAlarm.addListener((alarm) => { fireLoop(alarm && alarm.name); });
+
+async function fireLoop(name) {
+  if (typeof LoopCore === "undefined") return;
+  const convId = LoopCore.convIdOfAlarm(name);
+  if (!convId) return;
+  try {
+    await navigator.locks.request(LoopCore.lockName(convId), async () => {
+      const key = LoopCore.loopKey(convId);
+      const indexKey = typeof ConvCore !== "undefined" ? ConvCore.INDEX_KEY : "conv:index";
+      const got = await chrome.storage.local.get([key, indexKey]);
+      const loop = LoopCore.normalizeLoop(got[key]);
+      if (!loop) return;                                 // stopped meanwhile: the alarm was its last
+      const entry = (got[indexKey] || {})[convId];
+      // Removing a loop also clears its alarm: a fired one-shot alarm is already gone, but a fire not
+      // driven by that alarm (a re-armed one, the e2e) must not leave one behind.
+      if (!entry || entry.archivedAt) { await removeLoop(convId); return; }
+      let outcome = "absent";
+      try {
+        const n = loop.sent + 1;
+        const r = await chrome.runtime.sendMessage({ type: LoopCore.FIRE_MSG, convId, n, text: LoopCore.promptText(loop, n) });
+        if (r && LoopCore.OUTCOMES.includes(r.outcome)) outcome = r.outcome;
+      } catch (_) { /* no panel answered: skipped */ }
+      const now = Date.now();
+      const r = LoopCore.afterFire(loop, outcome, now);
+      if (r.loop) {
+        await chrome.storage.local.set({ [key]: r.loop });
+        await chrome.alarms.create(LoopCore.alarmName(convId), { when: LoopCore.alarmWhen(r.loop, now) });
+        return;
+      }
+      await removeLoop(convId);
+      chrome.runtime.sendMessage({ type: LoopCore.ENDED_MSG, convId, text: LoopCore.endedText(r.ended, r.sent) }).catch(() => { /* no panel: nothing to tell */ });
+    });
+  } catch (e) {
+    console.warn("Katashiro: a loop fire failed:", e);
+  }
+}
+
+async function removeLoop(convId) {
+  await chrome.alarms.clear(LoopCore.alarmName(convId));
+  await chrome.storage.local.remove(LoopCore.loopKey(convId));
+}
+
+// On install / update / browser start: every stored loop has its alarm (an update, or an older
+// Chrome, may have cleared them) and no alarm is left without its loop. Best effort, idempotent.
+async function reconcileLoopAlarms() {
+  try {
+    if (typeof LoopCore === "undefined" || typeof CanvasStore === "undefined" || !chrome.alarms) return;
+    const all = await CanvasStore.getMatching(chrome.storage.local, LoopCore.isLoopKey);   // not every canvas too
+    const now = Date.now();
+    const loops = new Map();
+    for (const [k, v] of Object.entries(all)) {
+      const id = LoopCore.convIdOfKey(k);
+      const loop = id && LoopCore.normalizeLoop(v);
+      if (loop) loops.set(id, loop);
+    }
+    const alarms = await chrome.alarms.getAll();
+    const armed = new Set();
+    for (const a of alarms) {
+      const id = LoopCore.convIdOfAlarm(a.name);
+      if (!id) continue;
+      if (loops.has(id)) armed.add(id);
+      else await chrome.alarms.clear(a.name);
+    }
+    for (const [id, loop] of loops) {
+      if (!armed.has(id)) await chrome.alarms.create(LoopCore.alarmName(id), { when: LoopCore.alarmWhen(loop, now) });
+    }
+  } catch (e) {
+    console.warn("Katashiro: reconciling loop alarms failed:", e);
+  }
 }

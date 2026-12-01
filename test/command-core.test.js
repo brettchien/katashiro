@@ -108,6 +108,20 @@ test("parseCommand: any other /word is unknown (never sent) — /help, /agents, 
   assert.equal(C.parseCommand("/etc/hosts").name, "/etc/hosts");
 });
 
+test("parseCommand: /loop is ours; the rest of the text is its argument, line breaks kept", () => {
+  assert.deepEqual(C.parseCommand("/loop"), { id: "loop", arg: "" });
+  assert.deepEqual(C.parseCommand("/LOOP stop"), { id: "loop", arg: "stop" });
+  assert.deepEqual(C.parseCommand("/loop 5m --max 3 check\n  the build "), { id: "loop", arg: "5m --max 3 check\n  the build" });
+  assert.equal(C.parseCommand(" /loop 5m x"), null, "a leading space sends it as text");
+  assert.equal(C.parseCommand("/loops").id, "unknown");
+});
+
+test("blocker: /loop needs no agent, only an empty composer around it", () => {
+  assert.equal(C.blocker("loop", { connected: false, replying: true, running: true }), null);
+  assert.equal(C.blocker("loop", { staged: 1 }), C.TEXT.pendingAttachments);
+  assert.equal(C.blocker("loop", { quoted: true }), C.TEXT.pendingQuote);
+});
+
 test("blocker: when a command is refused, and why", () => {
   assert.equal(C.blocker("unknown"), C.TEXT.noSuchCommand);
   assert.match(C.TEXT.noSuchCommand, /start with a space to send it as text/, "the hint says how to send /xxx as a message (#179 review)");

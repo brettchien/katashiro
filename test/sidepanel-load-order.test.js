@@ -24,7 +24,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const DIR = path.join(__dirname, "..", "src", "sidepanel");
-const SPLIT_FILES = ["conn.js", "conversations.js", "composer-ui.js", "canvas-glue.js", "cards.js"];
+const SPLIT_FILES = ["conn.js", "conversations.js", "composer-ui.js", "canvas-glue.js", "cards.js", "loop-ui.js"];
 
 // Load-time calls allowed in any initializer: built-ins that run no code of ours.
 const BUILTIN_CALLS = new Set(["new Map", "new Set", "Promise.resolve"]);

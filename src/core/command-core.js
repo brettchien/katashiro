@@ -1,5 +1,6 @@
 // command-core.js — the pure half of the side panel's ⚡ command menu (Cancel / Reset session /
-// Switch model) and of typed commands (`/cancel`, `/reset`, `/models`, `/model set <N|name>`).
+// Switch model) and of typed commands (`/cancel`, `/reset`, `/models`, `/model set <N|name>`, and
+// Katashiro's own `/loop`, ADR docs/adr/loop.md).
 //
 // Why raw commands: the OpenAB gateway answers a slash command itself only when the prompt text is
 // exactly the command (openab-core gateway.rs: `prompt.trim() == "/reset"`, handle_config_command).
@@ -113,7 +114,8 @@
   /**
    * Is the composer's raw text (NOT trimmed — a leading space makes it a message) a command?
    * Detection: the first token is "/" + a letter. → null (send it as a message) |
-   * { id: "cancel" | "reset" | "model" } | { id: "model-set", arg } | { id: "unknown", name }.
+   * { id: "cancel" | "reset" | "model" } | { id: "model-set", arg } | { id: "loop", arg } |
+   * { id: "unknown", name }.
    * Anything starting like a command but not one of ours — /help, /agents, /compact, /tmp foo,
    * /etc/hosts — is "unknown": the panel keeps the text and says there is no such command.
    */
@@ -126,6 +128,9 @@
     if (head === "/cancel" && !rest.length) return { id: "cancel" };
     if (head === "/reset" && !rest.length) return { id: "reset" };
     if (head === "/models" && !rest.length) return { id: "model" };
+    // /loop (ADR docs/adr/loop.md): Katashiro's own, never sent to the gateway; the rest of the raw
+    // text (line breaks kept) is parsed by LoopCore.parseArgs.
+    if (head === "/loop") return { id: "loop", arg: s.trim().slice(parts[0].length).trim() };
     if (head === "/model") {
       if (!rest.length || (rest.length === 1 && rest[0].toLowerCase() === "list")) return { id: "model" };
       if (rest[0].toLowerCase() === "set") {
@@ -145,6 +150,7 @@
     if (id === "cancel") return replying ? null : TEXT.nothingToStop;
     if (staged > 0) return TEXT.pendingAttachments;
     if (quoted) return TEXT.pendingQuote;
+    if (id === "loop") return null;                      // Katashiro-side: no agent needed to set or stop one
     if (!connected) return TEXT.notConnected;
     if (running) return TEXT.commandRunning;
     if ((id === "model" || id === "model-set") && replying) return TEXT.stopBeforeModel;

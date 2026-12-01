@@ -37,6 +37,10 @@ test("incognito is not allowed (#109): what reaches the agent cannot be forgotte
   assert.equal(manifest.incognito, "not_allowed");
 });
 
+test("alarms is a required permission (/loop wakes the service worker, ADR loop)", () => {
+  assert.ok(manifest.permissions.includes("alarms"));
+});
+
 test("notifications is a required permission (katashiro.notify)", () => {
   assert.ok(manifest.permissions.includes("notifications"));
 });
