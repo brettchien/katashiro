@@ -45,6 +45,7 @@
     badUntil: "--until takes a time of day, HH:MM (24-hour)",
     noPrompt: "What should the loop send? Put the prompt after the interval",
     promptTooLong: `The prompt is too long (at most ${MAX_PROMPT} characters)`,
+    badEvery: "`every` takes an interval like 5m, 90s, 2h or 1d",
     noLoop: "No loop in this conversation",
     stopped: "🔁 Loop stopped",
     replaced: "🔁 The previous loop was replaced",
@@ -136,6 +137,32 @@
     return { action: "start", everyMs, max, until, prompt };
   }
 
+  /**
+   * The agent tool's arguments (katashiro.loop_set: { every: "5m", prompt, max?, until?: "HH:MM" })
+   * → the same { action: "start", … } as a typed /loop, or { action: "error", error }. Same limits.
+   */
+  function startFromParts(p, now) {
+    const o = p && typeof p === "object" ? p : {};
+    const everyMs = parseInterval(typeof o.every === "string" ? o.every.trim() : "");
+    if (everyMs == null) return { action: "error", error: TEXT.badEvery };
+    if (everyMs < MIN_EVERY_MS) return { action: "error", error: TEXT.tooShort };
+    if (everyMs > MAX_EVERY_MS) return { action: "error", error: TEXT.tooLong };
+    let max = 0;
+    if (o.max != null) {
+      if (!Number.isInteger(o.max) || o.max < 1 || o.max > MAX_COUNT) return { action: "error", error: TEXT.badMax.replace("--max", "`max`") };
+      max = o.max;
+    }
+    let until = null;
+    if (o.until != null) {
+      until = untilAt(typeof o.until === "string" ? o.until.trim() : "", now);
+      if (until == null) return { action: "error", error: TEXT.badUntil.replace("--until", "`until`") };
+    }
+    const prompt = typeof o.prompt === "string" ? o.prompt.trim() : "";
+    if (!prompt) return { action: "error", error: "`prompt` is required: what each send says" };
+    if (prompt.length > MAX_PROMPT) return { action: "error", error: TEXT.promptTooLong };
+    return { action: "start", everyMs, max, until, prompt };
+  }
+
   const loopKey = (convId) => `${KEY_PREFIX}${convId}`;
   const isLoopKey = (k) => typeof k === "string" && k.startsWith(KEY_PREFIX) && k.length > KEY_PREFIX.length;
   const convIdOfKey = (k) => (isLoopKey(k) ? k.slice(KEY_PREFIX.length) : null);
@@ -143,9 +170,28 @@
   const convIdOfAlarm = (name) => (typeof name === "string" && name.startsWith(ALARM_PREFIX) && name.length > ALARM_PREFIX.length ? name.slice(ALARM_PREFIX.length) : null);
   const lockName = (convId) => `${LOCK_PREFIX}${convId}`;
 
-  /** A new loop for `convId` from parseArgs' start result. The first send is due at once. */
-  function createLoop({ convId, everyMs, max = 0, until = null, prompt }, now) {
-    return { v: 1, convId, prompt, everyMs, max, until, sent: 0, fails: 0, createdAt: now, nextAt: now };
+  /**
+   * A new loop for `convId` from a start result. The first send is due at once (a typed /loop), or
+   * one interval from now with `delayFirst` (an agent's loop_set: its own turn is still running, so
+   * a send now would only be skipped as busy).
+   */
+  function createLoop({ convId, everyMs, max = 0, until = null, prompt }, now, { delayFirst = false } = {}) {
+    return { v: 1, convId, prompt, everyMs, max, until, sent: 0, fails: 0, createdAt: now, nextAt: delayFirst ? now + everyMs : now };
+  }
+
+  /** What the agent tools report about a loop (times as ISO strings and the panel's local HH:MM). */
+  function agentView(loop) {
+    return {
+      every: describeEvery(loop.everyMs).replace(/^every /, ""),
+      everySeconds: Math.round(loop.everyMs / 1000),
+      prompt: loop.prompt,
+      max: loop.max || null,
+      sent: loop.sent,
+      nextAt: new Date(loop.nextAt).toISOString(),
+      nextLocal: clock(loop.nextAt),
+      until: loop.until != null ? new Date(loop.until).toISOString() : null,
+      untilLocal: loop.until != null ? clock(loop.until) : null,
+    };
   }
 
   /** A stored loop, checked → the loop, or null (missing, or not one we wrote). */
@@ -223,7 +269,7 @@
   return {
     KEY_PREFIX, ALARM_PREFIX, FIRE_MSG, ENDED_MSG, MIN_EVERY_MS, MAX_EVERY_MS, MAX_COUNT, MAX_PROMPT, MAX_FAILS,
     OUTCOMES, TEXT,
-    clock, describeEvery, parseInterval, untilAt, parseArgs,
+    clock, describeEvery, parseInterval, untilAt, parseArgs, startFromParts, agentView,
     loopKey, isLoopKey, convIdOfKey, alarmName, convIdOfAlarm, lockName,
     createLoop, normalizeLoop, afterFire, alarmWhen, promptText, statusText, endedText, fireDecision,
   };

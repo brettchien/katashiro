@@ -228,6 +228,9 @@ test("tools/list returns every browser tool, in order", async () => {
     "katashiro.canvas_list",
     "katashiro.chat_history",
     "katashiro.set_title",
+    "katashiro.loop_set",
+    "katashiro.loop_status",
+    "katashiro.loop_stop",
     "katashiro.notify"
   ]);
   // every tool carries a JSON-Schema inputSchema
@@ -4198,4 +4201,46 @@ test("katashiro.canvas_move: pull another conversation's canvas in; refusals", a
   delete d.canvas.confirmMove;
   assert.match((await callTool(d, "katashiro.canvas_move", { id: "cv_000000000002", to: "c_000000000002" })).content[0].text, /no way to ask the user/);
   assert.equal(data[CanvasStore.metaKey("cv_000000000002")].conversationId, "c_test");
+});
+
+// --- /loop for the agent (ADR loop §2.7): loop_set / loop_status / loop_stop --------------------
+test("loop tools: the host's loop deps, their verdicts, not gated by act mode", async () => {
+  const { deps: d } = deps({ actMode: false });
+  const seen = [];
+  let answer = { loop: { every: "10 min", prompt: "check CI" }, replaced: false };
+  d.loop = {
+    get: () => (seen.includes("set") ? { every: "10 min", prompt: "check CI" } : null),
+    set: async (a) => { seen.push("set"); assert.deepEqual(a, { every: "10m", prompt: "check CI" }); return answer; },
+    stop: async () => { seen.push("stop"); return { stopped: seen.filter((x) => x === "stop").length === 1 }; },
+  };
+  assert.deepEqual(JSON.parse((await call(d, "katashiro.loop_status")).content[0].text), { loop: null });
+  const ok = await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" });
+  assert.equal(ok.isError, undefined);
+  assert.match(ok.content[0].text, /^loop set: \{"every":"10 min"/);
+  assert.deepEqual(JSON.parse((await call(d, "katashiro.loop_status")).content[0].text), { loop: { every: "10 min", prompt: "check CI" } });
+  answer = { loop: {}, replaced: true };
+  assert.match((await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" })).content[0].text, /replaced the previous one/);
+  for (const [state, re] of [["no", /^declined: the user did not set/], ["skipped", /before the user was asked/], ["ended", /before the user answered/]]) {
+    answer = { declined: state };
+    const r = await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" });
+    assert.equal(r.isError, undefined);
+    assert.match(r.content[0].text, re);
+  }
+  answer = { error: "`every` takes an interval like 5m, 90s, 2h or 1d" };
+  const bad = await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /^loop_set: `every` takes/);
+  assert.equal((await call(d, "katashiro.loop_stop")).content[0].text, "loop stopped");
+  assert.equal((await call(d, "katashiro.loop_stop")).content[0].text, "there was no loop in this conversation");
+  delete d.loop;
+  for (const n of ["katashiro.loop_set", "katashiro.loop_status", "katashiro.loop_stop"]) {
+    assert.match((await call(d, n, { every: "1m", prompt: "x" })).content[0].text, /not available in this host/);
+  }
+});
+
+test("loop tools work in a background conversation (they show nothing, take no tab)", () => {
+  for (const n of ["katashiro.loop_set", "katashiro.loop_status", "katashiro.loop_stop"]) {
+    assert.ok(BrowserMcp.BACKGROUND_SESSION_TOOLS.has(n), n);
+    assert.equal(BrowserMcp.backgroundRefusal(n, {}), null, n);
+  }
 });

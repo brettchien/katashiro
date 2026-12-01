@@ -5,6 +5,7 @@
 // /loop stop and archiving remove it and its alarm. Later fires are driven by calling the worker's
 // own fireLoop (the alarm's handler) instead of waiting a minute.
 import * as h from "../helpers.mjs";
+import { FakeGateway } from "../fake-gateway.mjs";
 
 const loopState = (ctx, convId) => ctx.control.evaluate(async (id) => {
   const k = `loop:${id}`;
@@ -145,6 +146,63 @@ export default [
       await h.until(panel, () => ![...document.querySelectorAll(".conv-tab-title")].some((e) => e.textContent === "Loop2"), "Loop2 archived");
       s = await loopState(ctx, convId);
       t.check(!s.loop && !s.alarm, "archiving removes the loop and its alarm", s);
+    },
+  },
+  {
+    name: "the agent's loop_set asks on a 🔒 card (拒絕 / 允許), loop_status reports it, loop_stop ends it",
+    async run(ctx, t) {
+      const { gw, panel } = ctx;
+      const pendingCard = ".conv-messages:not([hidden]) .confirm-card.pending";
+      const sid = await h.namedConversation(ctx, panel, "AgentLoop", { fresh: false });
+      const convId = await h.convIdByTitle(ctx, "AgentLoop");
+      gw.hold = true;
+      let since = gw.prompts.length;
+      await h.send(panel, "watch the build for me");
+      await gw.waitPrompt((p) => p.sessionId === sid, { since });
+
+      let r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_set", { every: "10s", prompt: "x" }));
+      t.check(r.isError && /shortest interval is 1 minute/.test(r.text), "under a minute refused without a card", r.text);
+
+      // 拒絕 → nothing set.
+      let call = gw.callTool(sid, "katashiro.loop_set", { every: "10m", prompt: "check the build", max: 3 });
+      await h.until(panel, (sel) => !!document.querySelector(sel), "the confirm card", pendingCard);
+      const card = await panel.evaluate((sel) => document.querySelector(sel).innerText, pendingCard);
+      t.check(/要在這段對話設定 loop/.test(card) && /every 10 min 送出：「check the build」/.test(card) && /最多 3 次/.test(card), "the card says what, how often, how many", card);
+      await panel.evaluate((sel) => document.querySelector(`${sel} .confirm-card-deny`).click(), pendingCard);
+      r = FakeGateway.text(await call);
+      t.check(/^declined: the user did not set the loop/.test(r.text), "拒絕 → declined", r.text);
+      let s = await loopState(ctx, convId);
+      t.check(!s.loop && !s.alarm, "nothing stored", s);
+
+      // 允許 → set, first send one interval out (not now: this turn is running).
+      call = gw.callTool(sid, "katashiro.loop_set", { every: "10m", prompt: "check the build", max: 3 });
+      await h.until(panel, (sel) => !!document.querySelector(sel), "the second confirm card", pendingCard);
+      await panel.evaluate((sel) => document.querySelector(`${sel} .confirm-card-allow`).click(), pendingCard);
+      r = FakeGateway.text(await call);
+      t.check(!r.isError && /^loop set: /.test(r.text), "允許 → set", r.text);
+      s = await loopState(ctx, convId);
+      t.check(s.loop && s.alarm && s.loop.max === 3 && s.loop.nextAt - Date.now() > 9 * 60 * 1000, "stored, armed, first send ~10 min out", s.loop);
+      await h.until(panel, () => !document.getElementById("loop-bar").hidden, "the loop bar");
+      t.check(await tabLoop(panel, "AgentLoop"), "the tab shows 🔁");
+      r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_status", {}));
+      const st = JSON.parse(r.text).loop;
+      t.check(st && st.prompt === "check the build" && st.max === 3 && st.sent === 0 && st.everySeconds === 600, "loop_status reports it", st);
+
+      // A fire now (driven, as the alarm would): busy — this agent's turn is still running.
+      since = gw.prompts.length;
+      await fire(ctx, convId);
+      t.check(gw.prompts.length === since, "a fire during the agent's own turn is skipped");
+
+      r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_stop", {}));
+      t.check(r.text === "loop stopped", "loop_stop", r.text);
+      s = await loopState(ctx, convId);
+      t.check(!s.loop && !s.alarm, "removed with its alarm", s);
+      r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_stop", {}));
+      t.check(r.text === "there was no loop in this conversation", "a second stop says there is none", r.text);
+      gw.endTurn(sid);
+      await h.idle(panel);
+      gw.hold = false;
+      await h.until(panel, () => document.getElementById("loop-bar").hidden, "the bar hidden");
     },
   },
 ];

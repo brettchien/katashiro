@@ -251,6 +251,12 @@ class Conn {
       workingTab: async () => { const t = await resolveWorkingTab(st.convId); return t ? t.id : null; },
       // P1b §4.6: set_title names the calling conversation; a user title always wins.
       setTitle: (title) => setAgentTitle(st.convId, title),
+      // /loop for the agent (ADR loop §2.7): the calling conversation's loop; loop_set asks on a 🔒 card.
+      loop: {
+        get: () => agentLoopStatus(st.convId),
+        set: (args) => agentSetLoop(args, this, st),
+        stop: () => agentStopLoop(st.convId, this),
+      },
       // Canvas (ADR docs/adr/canvas.md): one store for the panel, keyed by the calling
       // conversation; a write shows its card in THIS agent's turn and opens a new canvas's tab.
       canvas: {
