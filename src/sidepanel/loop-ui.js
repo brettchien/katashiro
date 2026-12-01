@@ -163,6 +163,8 @@ function handleLoopFire(msg) {
   const sentAt = uniqueMsgMs(Date.now());
   const msgId = inConv(conv, () => appendMessage({ senderId: myUserId, senderName: myUserName, text: msg.text, timestamp: sentAt }));
   const framed = RoomCore.framePrompt({ timestamp: sentAt, senderName: "user", replyTo: null }, msg.text);
+  // §7 I8, as postUserText: a resend flag left by a failed resend is not this send's (idle, empty queue).
+  st.resendPending = false;
   c.enqueue(framed, [], st, msgId);
   return "sent";
 }
