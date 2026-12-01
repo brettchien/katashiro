@@ -148,6 +148,8 @@ test("fireDecision: send only to an idle, connected conversation", () => {
   assert.equal(L.fireDecision({ connected: true, replying: true }), "busy");
   assert.equal(L.fireDecision({ connected: true, queued: 1 }), "busy");
   assert.equal(L.fireDecision({ connected: true, commandActive: true }), "busy");
+  assert.equal(L.fireDecision({ connected: true, waitingCard: true }), "busy");
+  assert.equal(L.fireDecision({ connected: true, archiving: true }), "busy");
   assert.equal(L.fireDecision({ connected: false, replying: true }), "failed");
 });
 

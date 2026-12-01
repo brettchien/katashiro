@@ -210,12 +210,13 @@
 
   /**
    * Can the panel send a fire now? From the conversation's state there: → "sent" (go ahead) |
-   * "busy" (a turn, a queued message or a ⚡ command holds it: skip this one, never queue behind it)
-   * | "failed" (its agent is not connected, or is gone).
+   * "busy" (a turn, a queued message, a ⚡ command, an ask / 🔒 card waiting for the user or an
+   * archive under way holds it: skip this one, never queue behind it) | "failed" (its agent is not
+   * connected, or is gone).
    */
-  function fireDecision({ connected = false, agentMissing = false, replying = false, queued = 0, commandActive = false } = {}) {
+  function fireDecision({ connected = false, agentMissing = false, replying = false, queued = 0, commandActive = false, waitingCard = false, archiving = false } = {}) {
     if (agentMissing || !connected) return "failed";
-    if (replying || queued > 0 || commandActive) return "busy";
+    if (replying || queued > 0 || commandActive || waitingCard || archiving) return "busy";
     return "sent";
   }
 

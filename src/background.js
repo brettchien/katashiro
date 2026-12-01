@@ -229,8 +229,8 @@ async function fireLoop(name) {
 // Chrome, may have cleared them) and no alarm is left without its loop. Best effort, idempotent.
 async function reconcileLoopAlarms() {
   try {
-    if (typeof LoopCore === "undefined" || !chrome.alarms) return;
-    const all = await chrome.storage.local.get(null);
+    if (typeof LoopCore === "undefined" || typeof CanvasStore === "undefined" || !chrome.alarms) return;
+    const all = await CanvasStore.getMatching(chrome.storage.local, LoopCore.isLoopKey);   // not every canvas too
     const now = Date.now();
     const loops = new Map();
     for (const [k, v] of Object.entries(all)) {

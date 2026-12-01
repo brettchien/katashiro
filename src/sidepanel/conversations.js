@@ -576,6 +576,9 @@ async function archiveConversation(id) {
   if (!conv) return { ok: false, error: "這段對話沒有開在這個側邊欄" };
   const blocked = convArchiveBlock(id);
   if (blocked) { appendSystemMessage(blocked); return { ok: false, error: blocked }; }
+  // Before the first await: a loop fire landing mid-archive would open a turn that dropState then
+  // cuts — handleLoopFire answers "busy" while this is set (ADR loop §2.1).
+  conv.archiving = true;
   const wasCurrent = id === conversationId;
   // P1b §4.4–4.5: the group's tab list is final before its tabs close (they come back on reopen).
   await refreshGroupTabs(id).catch(() => {});

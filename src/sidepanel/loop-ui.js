@@ -141,7 +141,8 @@ function runLoopCommand(arg) {
  * The service worker's fire for conversation `msg.convId`: answered only by the panel that holds
  * it (→ { outcome }), so another panel's answer never wins. Sends `msg.text` ("[loop #n] …") as
  * a user message when the conversation is idle and its agent connected (LoopCore.fireDecision); a
- * turn in flight, a queued message or a ⚡ command skips this one — it is never queued behind them.
+ * turn in flight, a queued message, a ⚡ command, a card waiting for the user or an archive under
+ * way skips this one — it is never queued behind them.
  * → the outcome, or null when this panel does not hold the conversation.
  */
 function handleLoopFire(msg) {
@@ -155,6 +156,8 @@ function handleLoopFire(msg) {
     replying: !!(st && st.turnActive),
     queued: st ? st.promptQueue.length : 0,
     commandActive: !!(st && st.commandActive),
+    waitingCard: hasWaitingCard(conv.id),   // an ask_user ends its turn, then waits for the answer
+    archiving: !!conv.archiving,            // archiveConversation got past its block check
   });
   if (outcome !== "sent") return outcome;
   const sentAt = uniqueMsgMs(Date.now());
