@@ -438,6 +438,7 @@ function showConversation(id) {
   if (convAgentMissing(id)) noteAgentMissing(conv); else conv.missingNoted = false;
   afterShow();
   updateSendEnabled();
+  renderLoopBar();
 }
 
 // agent-per-conversation §2.6: a conversation whose agent was removed says so once, when shown (not
@@ -584,6 +585,7 @@ async function archiveConversation(id) {
   conv.indexTimeAt = 0;
   await writeIndexTime(conv);                            // §3.2: always on archive
   settlePendingAsks("archive", { convId: id });
+  await stopLoop(id);                                    // loops live only in open conversations (ADR loop §2.1)
   cancelPendingConfirms(id);                             // none in practice: a confirm lives in a running turn
   room.forEach((c) => c.dropState(id));
   await withWindowsLock(async () => {
@@ -938,6 +940,12 @@ function renderConvTabs() {
     const name = document.createElement("span");
     name.className = "conv-tab-title";
     name.textContent = title;                             // textContent: a title is user/agent text
+    // /loop (loop-ui.js): 🔁 beside the name, independent of the ❓ / ⏳ / ● mark.
+    const loopMark = document.createElement("span");
+    loopMark.className = "conv-tab-loop";
+    loopMark.textContent = "🔁";
+    loopMark.title = "This conversation has a loop";
+    loopMark.hidden = !hasLoop(id);
     const time = document.createElement("span");
     time.className = "conv-tab-time";
     time.textContent = ConvCore.tabTime(e && e.lastMessageAt, now);
@@ -952,7 +960,7 @@ function renderConvTabs() {
       if (replying) room.forEach((c) => c.cancelTurn(id));
       else archiveConversation(id);
     });
-    tab.append(mark, name, time, x);
+    tab.append(mark, name, loopMark, time, x);
     tab.addEventListener("click", () => switchConversation(id));
     tab.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); switchConversation(id); } });
     tab.addEventListener("dblclick", (ev) => { ev.preventDefault(); startRename(tab, name, id); });

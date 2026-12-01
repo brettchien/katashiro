@@ -1569,6 +1569,33 @@ button.tool-pill:focus-visible { outline: 1px solid var(--text-secondary); outli
   border-radius: 4px;
 }
 .reply-chip[hidden] { display: none; }
+
+/* /loop: the conversation on screen's loop, above the reply chip (loop-ui.js). */
+.loop-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 16px 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-left: 3px solid var(--accent);
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+}
+.loop-bar[hidden] { display: none; }
+.loop-bar-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.loop-bar-stop {
+  flex: none;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.loop-bar-stop:hover { color: var(--text-primary); }
 .reply-chip-text {
   flex: 1;
   white-space: nowrap;
@@ -1787,6 +1814,8 @@ button.tool-pill:focus-visible { outline: 1px solid var(--text-secondary); outli
 .conv-tab.mark-waiting,
 .conv-tab.mark-unread { color: var(--text-primary); }
 .conv-tab.mark-unread .conv-tab-mark { color: var(--accent); font-size: 9px; }
+.conv-tab-loop { flex: none; font-size: 10px; }   /* /loop: this conversation has a loop */
+.conv-tab-loop[hidden] { display: none; }
 .conv-tab-time { flex: none; font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .conv-tab-close,
 .conv-tab-new {

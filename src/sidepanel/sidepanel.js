@@ -404,6 +404,7 @@ loadConfig().then(async (r) => {
     // Conversations (migration, this window's open set and locks) BEFORE building/connecting, so
     // each conn resumes the current conversation's saved session.
     try { await loadConversations(); } catch (e) { console.error("katashiro: loading conversations failed:", e); }
+    refreshLoops();                                      // /loop: the open conversations' loops (loop-ui.js)
     // Folder mirror catch-up (§3.6): canvases saved while the folder was not connected.
     canvasMirror.syncAll().catch(() => {});
     buildRoom();
@@ -1859,6 +1860,21 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   const p = PageAskCore.acceptPayload(msg);
   if (!p) return false;
   panelReady.then(() => { if (String(p.windowId) === String(panelWindowId)) handlePageAsk(p); });
+  return false;
+});
+
+// /loop (ADR docs/adr/loop.md; loop-ui.js): the status bar, the loops' storage, and the service
+// worker's fire / ended messages — only from our own service worker. A fire is answered only by the
+// panel holding the conversation (any other answer would win the sendMessage race).
+const loopBar = document.getElementById("loop-bar");
+chrome.storage.onChanged.addListener(onLoopStorageChanged);
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || (msg.type !== LoopCore.FIRE_MSG && msg.type !== LoopCore.ENDED_MSG)) return false;
+  if (!PageAskCore.fromServiceWorker(sender, { runtimeId: chrome.runtime.id, origin: new URL(chrome.runtime.getURL("")).origin })) return false;
+  if (typeof msg.convId !== "string" || !convs.has(msg.convId)) return false;
+  if (msg.type === LoopCore.ENDED_MSG) { handleLoopEnded(msg); return false; }
+  const outcome = handleLoopFire(msg);
+  if (outcome) sendResponse({ outcome });
   return false;
 });
 

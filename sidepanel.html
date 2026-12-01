@@ -65,6 +65,9 @@
           <!-- Pickers (archive one of 3 / which agent): above the input, not in a conversation (§6) -->
           <div id="picker-dock" class="picker-dock" hidden></div>
 
+          <!-- /loop: the conversation on screen's loop (status + Stop), loop-ui.js -->
+          <div id="loop-bar" class="loop-bar" role="status" hidden></div>
+
           <!-- Reply-to chip: what the next message answers (set by a message's ↩) -->
           <div id="reply-chip" class="reply-chip" hidden></div>
 
@@ -246,11 +249,13 @@
   <script src="src/core/ask-core.js"></script>
   <script src="src/core/command-core.js"></script>
   <script src="src/core/conv-core.js"></script>
+  <script src="src/core/loop-core.js"></script>
   <script src="src/sidepanel/conn.js"></script>
   <script src="src/sidepanel/conversations.js"></script>
   <script src="src/sidepanel/composer-ui.js"></script>
   <script src="src/sidepanel/canvas-glue.js"></script>
   <script src="src/sidepanel/cards.js"></script>
+  <script src="src/sidepanel/loop-ui.js"></script>
   <script src="src/sidepanel/sidepanel.js"></script>
 </body>
 </html>

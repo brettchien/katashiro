@@ -136,6 +136,7 @@ function runCommand(cmd) {
     running: !!(st && st.commandActive),
   });
   if (why) { showComposerHint(why); return false; }
+  if (cmd.id === "loop") return runLoopCommand(cmd.arg);   // Katashiro's own (loop-ui.js): shows its own hints
   clearComposerHint();
   if (cmd.id === "reset") confirmReset(c, st);
   else if (cmd.id === "model") pickModel(c, st);

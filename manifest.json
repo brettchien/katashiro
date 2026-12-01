@@ -12,6 +12,7 @@
     "tabs",
     "tabGroups",
     "notifications",
+    "alarms",
     "unlimitedStorage"
   ],
   "incognito": "not_allowed",
