@@ -169,3 +169,49 @@ test("texts: the prompt prefix, the status bar, the end lines", () => {
   assert.equal(L.endedText("bogus", 0), L.TEXT.stopped);
   assert.match(L.TEXT.started({ everyMs: 5 * MIN, max: 3, until: null }), /every 5 min, 3 times\. The first one goes now/);
 });
+
+test("startFromParts: the agent tool's arguments, same limits as /loop", () => {
+  const a = L.startFromParts({ every: "10m", prompt: " check CI ", max: 3, until: "22:30" }, NOW);
+  assert.deepEqual(a, { action: "start", everyMs: 10 * MIN, max: 3, until: new Date(2026, 11, 1, 22, 30).getTime(), prompt: "check CI" });
+  assert.deepEqual(L.startFromParts({ every: "1h", prompt: "x" }, NOW), { action: "start", everyMs: 60 * MIN, max: 0, until: null, prompt: "x" });
+  const err = (p) => L.startFromParts(p, NOW).error;
+  assert.equal(err({ prompt: "x" }), L.TEXT.badEvery);
+  assert.equal(err({ every: "5", prompt: "x" }), L.TEXT.badEvery);
+  assert.equal(err({ every: 5, prompt: "x" }), L.TEXT.badEvery);
+  assert.equal(err({ every: "30s", prompt: "x" }), L.TEXT.tooShort);
+  assert.equal(err({ every: "2d", prompt: "x" }), L.TEXT.tooLong);
+  assert.match(err({ every: "5m", prompt: "x", max: 0 }), /`max` takes a whole number/);
+  assert.match(err({ every: "5m", prompt: "x", max: 2.5 }), /`max`/);
+  assert.match(err({ every: "5m", prompt: "x", until: "25:00" }), /`until` takes a time of day/);
+  assert.match(err({ every: "5m", prompt: "  " }), /`prompt` is required/);
+  assert.equal(err({ every: "5m", prompt: "x".repeat(L.MAX_PROMPT + 1) }), L.TEXT.promptTooLong);
+  assert.equal(err(null), L.TEXT.badEvery);
+});
+
+test("createLoop delayFirst: the first send one interval out (an agent's own turn is running)", () => {
+  const loop = L.createLoop({ convId: "c1", everyMs: 5 * MIN, prompt: "p" }, NOW, { delayFirst: true });
+  assert.equal(loop.nextAt, NOW + 5 * MIN);
+  assert.equal(L.createLoop({ convId: "c1", everyMs: 5 * MIN, prompt: "p" }, NOW).nextAt, NOW);
+});
+
+test("endsBeforeFirst: a delayFirst loop whose until comes before its first send", () => {
+  const until = new Date(2026, 11, 1, 20, 5).getTime();   // local 20:05
+  const mk = (everyMs, opts, extra = { until }) => L.createLoop({ convId: "c1", everyMs, prompt: "p", ...extra }, NOW, opts);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN, { delayFirst: true })), true);
+  assert.equal(L.endsBeforeFirst(mk(5 * MIN, { delayFirst: true })), false);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN)), false);
+  assert.equal(L.endsBeforeFirst(mk(10 * MIN, { delayFirst: true }, {})), false);
+});
+
+test("agentView: what loop_status / loop_set report", () => {
+  const loop = { ...L.createLoop({ convId: "c1", everyMs: 5 * MIN, prompt: "p", max: 4, until: new Date(2026, 11, 1, 22, 30).getTime() }, NOW), sent: 1, nextAt: new Date(2026, 11, 1, 20, 15).getTime() };
+  assert.deepEqual(L.agentView(loop), {
+    every: "5 min", everySeconds: 300, prompt: "p", max: 4, sent: 1,
+    nextAt: new Date(2026, 11, 1, 20, 15).toISOString(), nextLocal: "20:15",
+    until: new Date(2026, 11, 1, 22, 30).toISOString(), untilLocal: "22:30",
+  });
+  const v = L.agentView({ ...loop, max: 0, until: null });
+  assert.equal(v.max, null);
+  assert.equal(v.until, null);
+  assert.equal(v.untilLocal, null);
+});

@@ -105,7 +105,29 @@ next one is scheduled an interval after that.
   resumed agent see what the panel shows), recognisable by its `[loop #n]` prefix.
 - Setting a loop where one exists asks on a Katashiro card (**Replace** / **Keep**).
 
-### 2.7 `chrome.alarms` facts this relies on
+### 2.7 The agent's tools (added 2026-12-01)
+
+The agent can set the same loop in **its own** conversation, so "check the build every 10 minutes
+until it is green" needs no typing from the user (Brett, 2026-12-01 21:50 TPE):
+
+| Tool | Does |
+|---|---|
+| `katashiro.loop_set({ every, prompt, max?, until? })` | sets (or replaces) the calling conversation's loop — **after a 🔒 confirm card, every time** |
+| `katashiro.loop_status()` | the calling conversation's loop, or `{ loop: null }` |
+| `katashiro.loop_stop()` | stops it, whoever set it; no card |
+
+- Same limits and parsing as `/loop` (`LoopCore.startFromParts`): `every` is `"10m"`-style, 1 minute
+  to 1 day; `until` is `"HH:MM"` local.
+- The first send is **one interval after the user's yes**, not now: the agent's own turn is still
+  running, so a send now would only be skipped as busy. An `until` that comes before that first
+  send is an error (checked before the card and again after the yes): the loop never sends past it.
+- The card shows the interval, the prompt (as plain text), `max` / `until`, the first send's time
+  and the loop it replaces. A loop makes every send a new turn of the agent's — it spends the user's
+  quota unattended — so the user says yes each time, like `canvas_delete` and `canvas_move`.
+- Not page actions: act mode does not gate them, and they work in a background conversation (they
+  show nothing outside the conversation and take no tab).
+
+### 2.8 `chrome.alarms` facts this relies on
 
 Checked against developer.chrome.com/docs/extensions/reference/api/alarms (2026-11-29):
 
@@ -129,12 +151,14 @@ Checked against developer.chrome.com/docs/extensions/reference/api/alarms (2026-
    with the panel closed comes only with multi-conversation P3 (the connection in an offscreen
    document), when "open" stretches to cover it.
 5. **Do sends go into the history?** Yes, as user messages with their `[loop #n]` prefix.
+6. **Does the agent's `loop_set` ask every time?** Yes, a 🔒 card on each call (§2.7). Stopping never asks.
 
 ## 4. Phases
 
 | Phase | Scope |
 |---|---|
 | **P1** (this ADR's first PR) | `/loop <interval> [--max] [--until] <prompt>`, `/loop`, `/loop stop`; `loop-core.js`; the alarm in the service worker; sends only to an open, idle conversation in an open panel; 🔁 and the bar; archive removes |
+| P1b | the agent's tools `loop_set` / `loop_status` / `loop_stop` (§2.7) |
 | P2 | cron schedules (`/loop cron "0 9 * * 1-5" …`, time zone); agent-paced mode — `/loop <prompt>` with no interval, the agent calling `katashiro.loop_next({ delaySeconds })` after each turn, ending when it does not; a `LOOP_DONE` sentinel in a reply ending the loop |
 | P3 | sends with the panel closed, with multi-conversation P3 |
 
