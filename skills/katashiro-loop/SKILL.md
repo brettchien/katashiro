@@ -1,6 +1,6 @@
 ---
 name: katashiro-loop
-description: Check something again and again in a Katashiro conversation — set a loop with katashiro.loop_set so Katashiro sends you a prompt every few minutes, do one short check on each "[loop #n]" turn, and stop it with katashiro.loop_stop as soon as the job is done. Use when you are chatting through Katashiro and the user asks you to watch, poll, re-check or wait for something (a build, a deploy, a PR, a page that changes), or to do something on an interval; and whenever a user message starts with "[loop #n]". Use this instead of Claude Code's own /loop, CronCreate or ScheduleWakeup in a Katashiro chat. Keywords — loop, every 10 minutes, check again later, keep an eye on, watch, poll, wait until it is green, remind me, interval, schedule, 每隔, 每 10 分鐘, 定時, 盯著, 等它好了告訴我, 幫我看著, 輪詢, katashiro loop.
+description: Check something again and again in a Katashiro conversation — set a loop with katashiro.loop_set so Katashiro sends you a prompt every few minutes, do one short check on each "[loop #n]" turn, and stop it with katashiro.loop_stop as soon as the job is done. Use when you are chatting through Katashiro and the user asks you to watch, poll, re-check or wait for something (a build, a deploy, a PR, a page that changes), or to do something on an interval; and whenever a user message has a line starting with "[loop #n]". Use this instead of Claude Code's own /loop, CronCreate or ScheduleWakeup in a Katashiro chat. Keywords — loop, every 10 minutes, check again later, keep an eye on, watch, poll, wait until it is green, remind me in 30 minutes, interval, 每隔, 每 10 分鐘, 定時, 盯著, 等它好了告訴我, 幫我看著, 輪詢, katashiro loop.
 ---
 
 # katashiro-loop
@@ -24,6 +24,7 @@ In a Katashiro chat, use the Katashiro loop — not your own:
 |---|---|
 | "check the CI every 10 minutes and tell me when it passes", with the panel open | `loop_set` |
 | "watch this page and tell me when the price drops" | `loop_set` (+ [`katashiro-web-task`](../katashiro-web-task/SKILL.md) on each turn) |
+| "remind me in 30 minutes" (once) | `loop_set` with `every: "30m"`, `max: 1` |
 | a reply in 30 seconds, then again | just do it now in this turn; a loop's floor is 1 minute |
 | "every morning at 9", or "even if my laptop is off" | not a Katashiro loop (no cron yet; nothing runs with the browser closed) |
 
@@ -53,7 +54,7 @@ In a Katashiro chat, use the Katashiro loop — not your own:
 | Result | Meaning |
 |---|---|
 | `loop set: {…}` | running; tell the user in one line: interval, first send, when it ends |
-| `declined: the user did not set the loop` | they said no — do not ask again; offer to check by hand later |
+| `declined: the user did not set the loop` | they said no, did not answer in ~2 minutes, or cleared the chat — nothing set; don't ask again on your own, offer to set it if they still want it |
 | `declined: the turn ended before …` | your turn ended (the user pressed ⏹, or you ended it) — nothing set |
 | `loop_set: <error>` (bad `every`, `until` before the first send, …) | fix the arguments and call again |
 
@@ -73,14 +74,15 @@ In a Katashiro chat, use the Katashiro loop — not your own:
   Also stop when the check can no longer succeed (the PR was closed, the page is gone, three errors
   in a row) — say why.
 - **`#n/max` on the last send** (`#12/12`): this is the last one; say where things stand and what
-  the user should do if it is still not done.
+  the user should do if it is still not done. A loop bounded only by `until` has no such marker;
+  `loop_status` (`untilLocal`) tells you whether this send is the last.
 - The user may also have set the loop themselves with `/loop`; treat it the same way — they asked
   for it, so do the check. Stop it only when what it checks is done, or they ask.
 
 ## What the loop does on its own
 
-- A send is **skipped**, not queued, while a turn runs in this conversation or the side panel is
-  closed. Gaps in `#n` timing are normal — never try to catch up.
+- A send is **skipped**, not queued, while a turn runs in this conversation, an ask_user / 🔒 card is
+  waiting for an answer, or the side panel is closed. Gaps in `#n` timing are normal — never try to catch up.
 - Three sends in a row with no agent connected stop it; archiving the conversation removes it.
 - Fires missed while the computer slept are not made up.
 - The user sees 🔁 on the tab and a bar with **Stop**; `/loop stop` works too. If a turn shows the
