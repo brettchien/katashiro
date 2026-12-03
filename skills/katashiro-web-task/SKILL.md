@@ -47,7 +47,9 @@ updated snapshot**. Do not call `snapshot` again right after them.
   missing, hidden, disabled or the wrong kind. It does **not** submit: click the submit button
   afterwards.
 - **Page loads content after an action** (search results, SPA routes): `katashiro.wait_for` with a
-  `selector` or `text`, never a fixed sleep.
+  `selector` or `text`, never a fixed sleep. For a change that takes minutes or hours ("tell me
+  when the status turns green"), set a loop with [`katashiro-loop`](../katashiro-loop/SKILL.md)
+  and re-read the page on each send.
 - **Keys**: `press_key` for Enter / Escape / arrows; to insert text use `type`.
 - **Files**: `upload_file` on an `<input type=file>` (text, base64 or a screenshot `imageId`).
 - **A screenshot into Jira / Confluence**: `click` the editor to open it, then `paste_image` with
