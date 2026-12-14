@@ -2196,9 +2196,51 @@ function maybeScroll() {
 if (jumpLatestBtn) {
   jumpLatestBtn.addEventListener("click", () => { stickToBottom = true; scrollToBottom(); jumpLatestBtn.hidden = true; });
 }
+// Where the reader is while not following: the message row at the top of the view and how far its
+// top sits below the view's top. A raw scrollTop is not a place once the rows change height — after
+// the panel's width changed (every message wraps again), or for a conversation that was hidden while
+// it did — and lands on some other message, far up or down.
+function topRowAnchor() {
+  const rows = chatList ? chatList.children : [];
+  const top = messagesList.getBoundingClientRect().top;
+  let lo = 0, hi = rows.length - 1, hit = -1;
+  while (lo <= hi) {                                     // the first row whose bottom is below the top
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].getBoundingClientRect().bottom > top) { hit = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  return hit < 0 ? null : { el: rows[hit], offset: rows[hit].getBoundingClientRect().top - top };
+}
+// Put an anchor's row back where it was; false if it cannot be (gone, or the list is not shown).
+function restoreAnchor(a) {
+  if (!a || !a.el.isConnected || !messagesList.clientHeight || !a.el.getClientRects().length) return false;
+  messagesList.scrollTop += a.el.getBoundingClientRect().top - messagesList.getBoundingClientRect().top - a.offset;
+  return true;
+}
+let readAnchor = null;                                   // topRowAnchor() as of the last scroll; null when following
+// The chat view's size as last handled. A scroll that comes with a new size is the layout's (Chrome's
+// scroll anchoring after the rows re-wrapped), not the user's: it keeps the place, not the flag.
+let viewSize = "";
+function keepPlaceOnResize() {
+  viewSize = `${messagesList.clientWidth}x${messagesList.clientHeight}`;
+  if (stickToBottom) scrollToBottom();
+  else restoreAnchor(readAnchor);
+}
 // A user scroll updates the follow flag; a programmatic scrollToBottom lands near-bottom, so the
 // flag stays true and we keep following. Only a manual scroll-up flips it off.
 messagesList.addEventListener("scroll", () => {
+  if (messagesList.clientHeight && `${messagesList.clientWidth}x${messagesList.clientHeight}` !== viewSize) { keepPlaceOnResize(); return; }
   stickToBottom = isNearBottom();
+  readAnchor = stickToBottom ? null : topRowAnchor();
   if (jumpLatestBtn && stickToBottom) jumpLatestBtn.hidden = true;
 });
+// The chat view changed size (the panel's edge dragged, the window resized, the composer grew, the
+// view shown again after Settings): following stays at the bottom, reading stays on its message.
+// Without this, the rows growing as they wrap made Chrome's scroll anchoring move the bottom away,
+// and the scroll that caused read as the user leaving it: following stopped. The observer usually runs
+// before that scroll event is dispatched (the event then reads "near the bottom"), but not always —
+// Chrome 155's headless shell often dispatches it first — so the scroll handler checks the size too.
+// Reading a message near the end and widening the panel: the anchor's place can be past the furthest
+// scroll, scrollTop stops there, and the next scroll reads "near the bottom" — following again, on purpose.
+new ResizeObserver(() => {
+  if (messagesList.clientHeight) keepPlaceOnResize();   // hidden: nothing to measure
+}).observe(messagesList);
