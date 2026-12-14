@@ -536,3 +536,29 @@ test("padContainerMarkers: a full-width space after the name still makes a conta
   assert.equal(C.padContainerMarkers("| a |\n|---|\n| 1 |\n::: cards　accent\n### A\nx\n:::"), "| a |\n|---|\n| 1 |\n\n::: cards　accent\n\n### A\nx\n\n:::");
   assert.match(mdCanvas.render("::: cards　accent\n### A\nx\n:::\n"), /^<div class="cards cards-accent">/);
 });
+
+test("canvas images (ADR canvas §3.12): canvas: refs become a src-less <img data-ks-canvas>", () => {
+  const out = mdCanvas.render("![Cost vs quality](canvas:cv_0123456789ab)");
+  assert.match(out, /<img alt="Cost vs quality" data-ks-canvas="cv_0123456789ab" class="ks-canvas-image">/);
+  assert.doesNotMatch(out, /src=/);
+  // only a whole id: anything else keeps its src (and DOMPurify's hook drops a canvas: one)
+  assert.doesNotMatch(mdCanvas.render('![x](canvas:cv_0123456789ab"onerror=x)'), /data-ks-canvas/);
+  assert.doesNotMatch(mdCanvas.render("![x](canvas:cv_0123456789abc)"), /data-ks-canvas/);
+  // a link to it is not an image
+  assert.doesNotMatch(mdCanvas.render("[x](canvas:cv_0123456789ab)"), /data-ks-canvas/);
+  // the chat parsers leave it alone
+  assert.doesNotMatch(md.render("![x](canvas:cv_0123456789ab)"), /data-ks-canvas/);
+});
+
+test("canvas images: a base64 SVG data: URL renders as <img> on a canvas only", () => {
+  const svg = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64")}`;
+  assert.match(mdCanvas.render(`![s](${svg})`), new RegExp(`<img src="${svg.replace(/[+/]/g, "\\$&")}" alt="s">`));
+  assert.doesNotMatch(md.render(`![s](${svg})`), /<img/);          // chat: markdown-it's default list
+  // not base64, or not an image type: still text
+  assert.doesNotMatch(mdCanvas.render("![s](data:image/svg+xml,<svg onload=alert(1)>)"), /<img/);
+  assert.doesNotMatch(mdCanvas.render("![s](data:text/html;base64,PHNjcmlwdD4=)"), /<img/);
+  // a link to an SVG data: URL is no link (the anchor hook allows http(s)/mailto only; validateLink lets it parse)
+  assert.doesNotMatch(mdCanvas.render(`[s](${svg})`), /<img/);
+  // png still works as before
+  assert.match(mdCanvas.render("![p](data:image/png;base64,iVBORw0KGgo=)"), /<img src="data:image\/png/);
+});

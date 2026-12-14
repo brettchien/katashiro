@@ -1548,3 +1548,14 @@ test("theme-boot.js reads the key the pages mirror (CanvasCore.THEME_BOOT_KEY)",
   const boot = require("node:fs").readFileSync(require("node:path").join(__dirname, "../src/canvas/theme-boot.js"), "utf8");
   assert.ok(boot.includes(`localStorage.getItem("${C.THEME_BOOT_KEY}")`));
 });
+
+test("canvasImageRefs (ADR §3.12): distinct ids in order, never itself, capped", () => {
+  const a = "cv_0123456789ab", b = "cv_ba9876543210";
+  assert.deepEqual(C.canvasImageRefs(`![x](canvas:${a})\n![y](canvas:${b} "t")\n![z](canvas:${a})`), [a, b]);
+  assert.deepEqual(C.canvasImageRefs(`![x](canvas:${a})`, a), []);
+  // not a whole id: too long, upper case, no prefix
+  assert.deepEqual(C.canvasImageRefs("canvas:cv_0123456789abc canvas:cv_0123456789AB canvas:0123456789ab"), []);
+  assert.deepEqual(C.canvasImageRefs(null), []);
+  const many = Array.from({ length: 30 }, (_, i) => `![](canvas:cv_${i.toString(16).padStart(12, "0")})`).join("\n");
+  assert.equal(C.canvasImageRefs(many).length, C.IMAGE_REFS_MAX);
+});

@@ -1468,6 +1468,69 @@ tool, with the same preconditions and the same code path as the button; never ar
   through `canvas_open` / `canvas_patch` (§3.5), and the user's own edits only through those
   buttons.
 
+### 3.12 Images on a markdown or slides canvas (Brett, 2026-12-14)
+
+**Problem.** A slide could show no image: a chart or a screenshot had to sit in its own `image` /
+`html` canvas, and the presenter switched tabs mid-talk. Reproduced 2026-12-14:
+`![t](data:image/svg+xml;base64,…)` showed as literal text — markdown-it's default `validateLink`
+allows `data:image/(gif|png|jpeg|webp)` only, not SVG (the sandbox CSP, `img-src data: blob:`, and
+the media hook allowed it); inline `<svg>` is escaped (`html:false`); and no Mermaid chart draws
+points at arbitrary (x, y) joined by arrows.
+
+**Decision: (A) reference an image canvas, plus base64 SVG data: URLs.** Of the three approaches
+proposed — (A) `![caption](canvas:cv_…)` renders another canvas, (B) `data:image/*` URIs in the
+markdown, (C) images stored with the canvas (`canvas_open` / `canvas_patch` `images:[…]`,
+`![](img:name)`) — A is done, B for SVG only, C not now:
+
+- **Syntax.** `![caption](canvas:cv_xxxxxxxxxxxx)` (markdown image syntax, a whole canvas id). On
+  the canvas parser only (`mdCanvas`), markdown.js renders it as `<img data-ks-canvas="cv_…"
+  class="ks-canvas-image" alt="caption">` with **no `src`**; any other `canvas:` text keeps its src,
+  which the media hook drops. The chat parsers never see the syntax as special.
+- **Resolution, host side.** The sandboxed frame has no storage, so canvas.js reads the images:
+  `CanvasCore.canvasImageRefs(text, self)` lists the ids the text names (distinct, ≤ 20, never the
+  canvas itself), `store.read({conversationId, id})` reads each (it refuses a canvas of another
+  conversation), only `kind: "image"` counts, and its image is turned into a data: URL as an image
+  canvas's own view does. The result goes with the render as `render{images: {id: dataUrl}}` (also
+  in a compare tab). A referenced image canvas that gets a new image, is deleted or is moved to
+  another conversation re-renders the deck (its `latest` key or its meta's `conversationId`; other
+  meta-only writes are ignored); not while the user is editing.
+- **Frame side.** `fillCanvasImages` sets each `img[data-ks-canvas]`'s src from `images`, after
+  checking it again with `CanvasCore.isImageDataUrl`. An id with no image is hidden and a
+  `.ks-image-missing` note ("⚠ 找不到圖片畫布 cv_…") takes its place — never the raw text. The note
+  is not content (§3.10 blocks, Ask agent). A canvas image is keyed by its id in §3.10's block diff,
+  not by its multi-MB data: URL, so filling the src changes no key.
+- **Size.** On a slide, an image alone in a top-level paragraph replaces that paragraph (keeping its
+  source lines) as a reveal `.r-stretch`: reveal sizes it to the room the slide has left, aspect
+  kept, in the slide view and the `?print-pdf` layout (Katashiro has no presenter view). The frame decodes it
+  first (reveal reads its natural size); an image with none (an SVG without width/height) keeps the
+  CSS fit. Every other image is `max-width / max-height: 100%`, `object-fit: contain`. In a
+  document: never wider than the column nor taller than the view; on paper, whole and unclipped.
+  Slides stay dark, a document goes light on paper; the image itself is not recoloured (charts
+  should carry their own background — the skill says so).
+- **SVG data: URLs (B, narrowed).** The canvas parser's `validateLink` also allows
+  `data:image/svg+xml;base64,…` (base64 only, as `isImageDataUrl`). It is only ever an `<img>`:
+  a browser runs no script and loads no external resource of an SVG shown that way, so no SVG
+  sanitizer is needed, and the frame's CSP stands behind it. The text cap (2 MB) bounds its size.
+
+**Why not C now.** It needs a new store shape (image blobs per canvas, counted in the budget,
+carried through history, the folder mirror, export and import). A plus `katashiro-canvas-file`
+(`--kind image`, the bytes never pass through the model) already keeps base64 out of the stored
+markdown and out of the editor's normalization. Revisit if image canvases per chart turn out to clutter
+the conversation.
+
+**Not done.** An `html` canvas as `canvas:` (a static, scriptless snapshot inside a slide) — it
+needs the shadow-root view laid out at slide scale, or a raster of it; a later phase. Remote images
+stay blocked (`img-src`). Raw HTML stays off. A deck exported as `.md` or mirrored to the folder
+keeps the `canvas:` text; outside Katashiro it is a broken image.
+
+**Unchanged.** A deck or document without images renders the same; a lone data: image already in a
+deck now fills its slide (before, it showed at its natural size, capped at 95%).
+
+**Tests.** `test/markdown.test.js` (the ref rendering, the chat parsers untouched, SVG on a canvas
+only, non-base64 / non-image refused), `test/canvas-core.test.js` (`canvasImageRefs`),
+`scripts/smoke-images.mjs` (a 1920×1200 PNG fills a slide, under a heading it fits, SVG shown, an
+unresolved ref is a note, the document in both themes, the `?print-pdf` page, no CSP violation).
+
 ---
 
 ## Consequences

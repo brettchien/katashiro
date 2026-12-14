@@ -84,6 +84,10 @@ canvas §3.10) in the real canvas frame, and `scripts/smoke-editor-undo.mjs` the
 `scripts/smoke-cards.mjs` checks `::: cards` and the callouts (ADR canvas §3.3) in the real frame,
 before and after Milkdown normalization and an editor load + save (screenshots to its first argument
 or `/tmp/ks-shots/cards.png`).
+`scripts/smoke-images.mjs` checks images on a canvas (ADR canvas §3.12): a `canvas:` image ref filling a
+slide, under a heading, a base64 SVG, an unresolved ref shown as a note, a document in both themes,
+Milkdown normalization keeping the refs, and the `?print-pdf` page (screenshots and a PDF to its first
+argument or `/tmp/ks-shots/images.png`).
 `scripts/smoke-ask-selection.mjs` checks the frame's `selection{rect}` (where the 💬 goes, re-sent on
 scroll, dropped out of view) and `scripts/smoke-ask-popover.mjs` the Ask agent popover in the real
 `canvas.html` with stubbed `chrome.*` APIs (ADR canvas §3.7). `scripts/smoke-diagram-notice.mjs`

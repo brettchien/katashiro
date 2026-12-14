@@ -2949,7 +2949,7 @@
         type: "object",
         properties: {
           title: { type: "string", description: "short title, shown on the tab and the card (≤ 120 chars)" },
-          content: { type: "string", description: "markdown / slides: the whole document; mermaid: the diagram source (≤ 2 MB); html: the whole page (≤ 4 MB)" },
+          content: { type: "string", description: "markdown / slides: the whole document (an image canvas of this conversation shows in it as ![caption](canvas:<its id>)); mermaid: the diagram source (≤ 2 MB); html: the whole page (≤ 4 MB)" },
           kind: { type: "string", enum: ["markdown", "slides", "mermaid", "image", "html"], description: "content kind (default markdown)" },
           imageId: { type: "string", description: "image: a capture from screenshot" },
           data: { type: "string", description: "image: base64 bytes or a data:image/...;base64, URL (≤ 5 MB)" },

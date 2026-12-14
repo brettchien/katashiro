@@ -47,7 +47,12 @@
   // briefing: the canvas's own transforms of the briefing blocks (ADR canvas-themes §2.4: accent hues,
   // the title row, own-number detection, matrix / bars). The chat parsers recognise the containers
   // but leave their content plain — the side panel has no styles for them (canvas-themes Q5).
-  function buildMd(extra, { briefing = false } = {}) {
+  // A canvas image reference (ADR canvas §3.12): `canvas:` + a canvas id (canvas-store ID_RE's shape).
+  const CANVAS_REF_RE = /^canvas:(cv_[0-9a-f]{12})$/;
+  // An SVG data: URL the canvas parser lets through (base64 only, as CanvasCore.isImageDataUrl).
+  const SVG_DATA_RE = /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/;
+
+  function buildMd(extra, { briefing = false, canvasImages = false } = {}) {
     const md = global.markdownit(Object.assign({ html: false, linkify: true, highlight: highlightFence }, extra));
 
     // GFM task lists: a list item starting "[ ] " or "[x] " gets a read-only checkbox. A small core
@@ -462,6 +467,29 @@
       if (!env || env.sourceLines !== true || !t.map || !out.startsWith("<pre")) return out;
       return `<pre data-line-start="${t.map[0]}" data-line-end="${t.map[1]}"${out.slice(4)}`;
     };
+
+    // Images on a canvas (ADR canvas §3.12), canvas parser only:
+    //  - `![caption](canvas:cv_…)` names an image canvas of the same conversation. It renders as an
+    //    <img> with NO src and the id in data-ks-canvas; the canvas frame fills in the src from the
+    //    data: URL its host resolved (the frame has no storage). The id is matched whole, so nothing
+    //    else of the text reaches the attribute.
+    //  - a base64 `data:image/svg+xml` URL is allowed besides markdown-it's own gif/png/jpeg/webp. It is
+    //    only ever an <img> (html:false), where a browser runs no script and loads nothing of an SVG.
+    if (canvasImages) {
+      const validate = md.validateLink;
+      md.validateLink = (url) => validate(url) || SVG_DATA_RE.test(url);
+      const imageRule = md.renderer.rules.image;
+      md.renderer.rules.image = (tokens, idx, options, env, slf) => {
+        const t = tokens[idx];
+        const m = CANVAS_REF_RE.exec(t.attrGet("src") || "");
+        if (m) {
+          t.attrs = t.attrs.filter(([k]) => k !== "src");
+          t.attrSet("data-ks-canvas", m[1]);
+          t.attrJoin("class", "ks-canvas-image");
+        }
+        return imageRule(tokens, idx, options, env, slf);
+      };
+    }
     return md;
   }
 
@@ -469,7 +497,7 @@
   // left as is on purpose (agent text is wrapped markdown).
   const md = buildMd({});
   // The canvas (renderMarkdown{canvas:true}): the same, plus the briefing blocks' transforms.
-  const mdCanvas = buildMd({}, { briefing: true });
+  const mdCanvas = buildMd({}, { briefing: true, canvasImages: true });
   // The user's own messages: what they typed with Shift+Enter keeps its line breaks (soft break →
   // <br>). Block structure is unaffected by `breaks`: only a soft break inside inline text
   // (a paragraph, list item or quote) becomes <br>; fenced/indented code is untouched.
