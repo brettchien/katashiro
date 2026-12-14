@@ -507,7 +507,26 @@
     const clean = CanvasCore.cleanEditorMarkdownMap(content);
     shownSource = { stored: content, map: clean.lines };
     renderMarkdownInto(doc, clean.text, { copyText: copyViaHost, sourceLines: true, canvas: true });
+    fillCanvasImages(doc);
     return renderThemed("markdown", gen, seq);
+  }
+
+  // Image canvases a document or deck shows (ADR canvas §3.12): the markdown sink leaves each
+  // `![…](canvas:cv_…)` an <img> without src; the host sent the data: URL of every one it could read
+  // in this conversation (render{images}), checked again here. One it could not stays hidden, with a
+  // note in its place (never the raw text).
+  let refImages = {};
+  function fillCanvasImages(root) {
+    root.querySelectorAll("img[data-ks-canvas]").forEach((img) => {
+      const id = img.getAttribute("data-ks-canvas");
+      const url = Object.prototype.hasOwnProperty.call(refImages, id) ? refImages[id] : null;
+      if (CanvasCore.isImageDataUrl(url)) { img.src = url; return; }
+      img.hidden = true;
+      const note = document.createElement("span");
+      note.className = "ks-image-missing";
+      note.textContent = `⚠ 找不到圖片畫布 ${id}（只能放同一個對話的 image 畫布）`;
+      img.after(note);
+    });
   }
 
   // The document's diagrams in the current theme; a theme switch while they were being drawn redraws
@@ -551,9 +570,16 @@
     const sections = slides.map(({ text }) => {
       const sec = document.createElement("section");
       renderMarkdownInto(sec, text, { copyText: copyViaHost, sourceLines: true, canvas: true });
+      fillCanvasImages(sec);
+      stretchLoneImages(sec);
       return sec;
     });
     container.replaceChildren(...sections);
+    // reveal sizes a stretched image by its natural size: decode first; one without (an SVG with no
+    // width/height) keeps the plain CSS fit instead.
+    await Promise.all(Array.from(container.querySelectorAll("img.r-stretch"), (img) =>
+      img.decode().catch(() => {}).then(() => { if (!img.naturalWidth || !img.naturalHeight) img.classList.remove("r-stretch"); })));
+    if (gen !== renderGen) return undefined;
     // Diagrams before reveal lays the deck out (it sizes slides by their content).
     await renderDiagrams(container, "slides", gen, seq, MERMAID_DARK);
     if (gen !== renderGen) return undefined;
@@ -573,6 +599,19 @@
       const h = Reveal.getIndices().h || 0;
       Reveal.sync();
       Reveal.slide(Math.min(h, sections.length - 1));
+    });
+  }
+
+  // An image alone in a paragraph of its own on a slide (ADR canvas §3.12) takes the room the slide has
+  // left: it replaces its paragraph (and takes its source lines) as a reveal .r-stretch, which reveal
+  // sizes to the slide's free height and width, keeping the aspect ratio (also in the PDF layout).
+  function stretchLoneImages(sec) {
+    sec.querySelectorAll(":scope > p").forEach((p) => {
+      const img = p.firstElementChild;
+      if (!img || img.tagName !== "IMG" || img.hidden || p.children.length !== 1 || p.textContent.trim() !== "") return;
+      for (const a of ["data-line-start", "data-line-end"]) if (p.hasAttribute(a)) img.setAttribute(a, p.getAttribute(a));
+      img.classList.add("r-stretch");
+      p.replaceWith(img);
     });
   }
 
@@ -638,14 +677,14 @@
   const BLOCK_SEL = "h1,h2,h3,h4,h5,h6,p,li,tr,pre,hr,img,figure.ks-mermaid";
   function blocksOf(root) {
     const els = Array.from(root.querySelectorAll(BLOCK_SEL))
-      .filter((el) => !el.closest(".ks-note, .ks-mermaid-error") && (el.closest(".ks-mermaid") || el) === el);
+      .filter((el) => !el.closest(".ks-note, .ks-mermaid-error, .ks-image-missing") && (el.closest(".ks-mermaid") || el) === el);
     const at = new Map(els.map((el, i) => [el, i]));
     const texts = els.map(() => "");
     const nodes = els.map(() => []);
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       const p = n.parentElement;
-      if (!p || p.closest(".copy-btn, .ks-note, .ks-mermaid, .ks-mermaid-error")) continue;
+      if (!p || p.closest(".copy-btn, .ks-note, .ks-mermaid, .ks-mermaid-error, .ks-image-missing")) continue;
       const b = p.closest(BLOCK_SEL);
       if (b && at.has(b)) { texts[at.get(b)] += n.data; nodes[at.get(b)].push(n); }
     }
@@ -661,7 +700,9 @@
       const tag = el.tagName.toLowerCase();
       const text = CanvasCore.normText(texts[i]);
       if (!text && tag !== "hr" && tag !== "img") return;
-      const key = tag === "img" ? `img:${el.getAttribute("src") || ""}:${el.getAttribute("alt") || ""}` : `${tag}:${text}`;
+      // An image canvas (§3.12) by its id: the same before and after the frame fills in its src.
+      const src = el.hasAttribute("data-ks-canvas") ? `canvas:${el.getAttribute("data-ks-canvas")}` : el.getAttribute("src") || "";
+      const key = tag === "img" ? `img:${src}:${el.getAttribute("alt") || ""}` : `${tag}:${text}`;
       out.push({ el, tag, text, key, heading: /^h[1-6]$/.test(tag), raw: texts[i], nodes: nodes[i] });
     });
     return out;
@@ -974,7 +1015,7 @@
   // a deck its slide. Parts that cannot be told are left out; the host checks the rest
   // (CanvasCore.askWhere) and drops the lines if the stored text changed since this render.
   const LINE_SEL = "[data-line-start]";
-  const NOT_CONTENT = ".copy-btn, .ks-note, .ks-mermaid-error, style";
+  const NOT_CONTENT = ".copy-btn, .ks-note, .ks-mermaid-error, .ks-image-missing, style";
   // The first and last text nodes with selected non-blank text.
   function selectedTextEnds(range) {
     const top = range.commonAncestorContainer;
@@ -1217,6 +1258,7 @@
     const seq = Number.isInteger(m.seq) ? m.seq : 0;     // echoed back: which render this answers (#96)
     shownSeq = seq;
     diagramEngine = CanvasCore.isEngine(m.engine) ? m.engine : "pele";
+    refImages = m.images && typeof m.images === "object" ? m.images : {};
     shownDiagrams = [];
     Promise.resolve().then(() => {
       if (m.kind === "markdown") return renderMarkdown(typeof m.content === "string" ? m.content : "", gen, seq);

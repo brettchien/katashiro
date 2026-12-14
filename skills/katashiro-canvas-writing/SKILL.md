@@ -34,6 +34,7 @@ which job**, the few syntaxes that break, and how to edit without fighting the e
 | The one phrase that carries the point | `==highlight==` (once or twice per document) | bold everywhere |
 | Something that is *not* what it seems | `++underline++` sparingly | ALL CAPS |
 | Architecture, flow, sequence | a ```` ```mermaid ```` fence (see §3) | an ASCII drawing |
+| A chart, a screenshot, a picture (anything mermaid cannot draw, e.g. points at arbitrary x, y) | an `image` canvas of the same conversation, shown with `![caption](canvas:cv_…)` on a line of its own; a small SVG may be inline as `![caption](data:image/svg+xml;base64,…)` | an image in a separate tab the reader has to switch to; a base64 PNG in the text |
 | Code, JSON, commands | a fenced block with its language | inline code for multi-line text |
 
 Cards:
@@ -211,3 +212,27 @@ do not try to reproduce them with HTML.
 
 A `slides` canvas is the same markdown split by lines that are exactly `---`. Cards, callouts,
 tables and diagrams work on slides too; keep each slide to one idea and one block.
+
+Images on a slide (or in a markdown canvas):
+
+1. Put the image in an `image` canvas first (`canvas_open` with `kind: "image"`, or
+   `katashiro-canvas-file`'s `canvas-file.sh --kind image` so the bytes skip the model) and note its id.
+2. Write `![caption](canvas:cv_xxxxxxxxxxxx)` in the deck. The image canvas must be in the **same
+   conversation**; another conversation's, a deleted one or a non-image canvas shows a ⚠ note instead.
+   Updating the image canvas updates every deck that shows it.
+3. An image alone in its paragraph takes all the room the slide has left (under a `## title`, or the
+   whole slide without one), aspect ratio kept; it is in the slide view and the
+   PDF export. An image beside text in a paragraph just fits the slide.
+
+```markdown
+## Cost vs quality
+
+![cost vs quality](canvas:cv_0123456789ab)
+```
+
+- A tiny SVG (a few KB) may go inline: `![x](data:image/svg+xml;base64,…)` (base64 only). It is
+  shown through `<img>`, so its scripts, links and external references never run.
+- Slides are always dark and a markdown canvas prints on white: draw charts with their own
+  opaque background, not black text on transparent.
+- Not supported: a remote URL (`https://…` images are blocked), raw `<img>` / `<svg>` (HTML is
+  off), an `html` canvas as `canvas:` (only `image` canvases).
