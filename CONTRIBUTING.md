@@ -86,7 +86,7 @@ before and after Milkdown normalization and an editor load + save (screenshots t
 or `/tmp/ks-shots/cards.png`).
 `scripts/smoke-chat-resize.mjs` checks that the side panel's chat keeps its place when the panel changes
 size: following the latest stays at the bottom, reading an older message stays on it, and a
-conversation hidden during a resize comes back on the message it was left at (the real
+conversation hidden during a resize comes back on the message it was left at, Settings in between or not (the real
 `sidepanel.html` on `scripts/lib/panel-stub.mjs`, the chrome.* stub it shares with
 `smoke-multi-conversation.mjs`).
 `scripts/smoke-ask-selection.mjs` checks the frame's `selection{rect}` (where the 💬 goes, re-sent on

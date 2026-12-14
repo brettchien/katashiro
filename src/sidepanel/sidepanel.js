@@ -2229,6 +2229,8 @@ messagesList.addEventListener("scroll", () => {
 // Without this, the rows growing as they wrap made Chrome's scroll anchoring move the bottom away,
 // and the scroll that caused read as the user leaving it: following stopped. The observer runs right
 // after layout, before that scroll event is dispatched, so the event then reads "near the bottom".
+// Reading a message near the end and widening the panel: the anchor's place can be past the furthest
+// scroll, scrollTop stops there, and the next scroll reads "near the bottom" — following again, on purpose.
 new ResizeObserver(() => {
   if (!messagesList.clientHeight) return;                // hidden: nothing to measure
   if (stickToBottom) scrollToBottom();

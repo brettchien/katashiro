@@ -14,7 +14,9 @@
 //     Chrome's scroll anchoring move the bottom away and the scroll it made switched following off);
 //   - reading an older message: the same drags keep that message at the top of the view;
 //   - switching conversations: one left while reading an older message, then the panel resized while
-//     it is hidden, comes back on that message (not on its old scrollTop, which is elsewhere by then).
+//     it is hidden, comes back on that message (not on its old scrollTop, which is elsewhere by then);
+//   - Settings: reading an older message, Settings opened, the panel resized, chat again → same message;
+//     and a switch away while Settings is open (a notification, a canvas) → switching back, same message.
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -113,6 +115,15 @@ try {
     check(!w.stick && w.first === 100, `reading: width ${from}→${to} keeps row 100 at the top`, w);
   }
 
+  // --- Settings over a chat that is reading an older message --------------------------------------
+  await page.evaluate(() => switchView("settings"));
+  await drag(420, 300);
+  await page.evaluate(() => switchView("chat"));
+  await sleep(600);                                      // past .view's fadeIn: a drag during it can land a row or two off
+  w = await where();
+  check(!w.stick && w.first === 100, "Settings, resize, back to chat: still on row 100", w);
+  await drag(300, 420);
+
   // --- a conversation hidden while the panel is resized --------------------------------------------
   await page.click(".conv-tab-new");
   await until(() => document.querySelectorAll(".conv-tab").length === 2, "a second conversation");
@@ -121,6 +132,16 @@ try {
   await sleep(250);
   w = await where();
   check(!w.stick && w.first === 100, "switching back after a resize: still on row 100", w);
+
+  // --- switched away while Settings is open (nothing measures there, scrollTop reads 0) ------------
+  await page.evaluate(() => switchView("settings"));
+  await page.evaluate(() => switchConversation(Array.from(convs.keys()).find((k) => k !== conversationId)));
+  await sleep(150);
+  await page.evaluate(() => switchView("chat"));
+  await page.evaluate(() => document.querySelectorAll(".conv-tab")[0].click());
+  await sleep(250);
+  w = await where();
+  check(!w.stick && w.first === 100, "switched away under Settings, back: still on row 100", w);
 } catch (e) {
   fail(e.stack || String(e));
 } finally {
