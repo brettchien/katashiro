@@ -399,9 +399,10 @@ function ensureListEl(conv) {
 
 function hideCurrentList() {
   if (currentConv && currentConv.listEl) {
-    currentConv.scrollTop = messagesList.scrollTop;
     // Its rows may re-wrap while hidden. Under Settings (chat view display:none) nothing measures and
-    // scrollTop reads 0: keep the anchor of the last scroll instead (a switch from a notification or a canvas).
+    // scrollTop reads 0: keep the anchor of the last scroll instead (a switch from a notification or a
+    // canvas), and the scrollTop it was shown at — no scroll since is the only way that anchor is null.
+    if (messagesList.clientHeight) currentConv.scrollTop = messagesList.scrollTop;
     currentConv.anchor = stickToBottom ? null : messagesList.clientHeight ? topRowAnchor() : readAnchor;
     currentConv.stick = stickToBottom;
     currentConv.listEl.hidden = true;
