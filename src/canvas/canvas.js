@@ -980,9 +980,11 @@
   // render{images}: { id: data URL }. Only image canvases of this canvas's conversation (store.read
   // refuses another's); one that is missing, of another kind or unreadable is left out (the frame
   // says so in its place). refIds: what they are, so a change to one re-renders this canvas.
+  // No conversationId → no refs: store.read skips its conversation check when given none.
   let refIds = [];
   async function refImagesOf(c, content) {
-    refIds = c.meta.kind === "markdown" || c.meta.kind === "slides" ? CanvasCore.canvasImageRefs(content, canvasId) : [];
+    const refs = c.meta.conversationId && (c.meta.kind === "markdown" || c.meta.kind === "slides");
+    refIds = refs ? CanvasCore.canvasImageRefs(content, canvasId) : [];
     const out = {};
     for (const id of refIds) {
       try {
