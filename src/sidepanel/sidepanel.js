@@ -2217,9 +2217,18 @@ function restoreAnchor(a) {
   return true;
 }
 let readAnchor = null;                                   // topRowAnchor() as of the last scroll; null when following
+// The chat view's size as last handled. A scroll that comes with a new size is the layout's (Chrome's
+// scroll anchoring after the rows re-wrapped), not the user's: it keeps the place, not the flag.
+let viewSize = "";
+function keepPlaceOnResize() {
+  viewSize = `${messagesList.clientWidth}x${messagesList.clientHeight}`;
+  if (stickToBottom) scrollToBottom();
+  else restoreAnchor(readAnchor);
+}
 // A user scroll updates the follow flag; a programmatic scrollToBottom lands near-bottom, so the
 // flag stays true and we keep following. Only a manual scroll-up flips it off.
 messagesList.addEventListener("scroll", () => {
+  if (messagesList.clientHeight && `${messagesList.clientWidth}x${messagesList.clientHeight}` !== viewSize) { keepPlaceOnResize(); return; }
   stickToBottom = isNearBottom();
   readAnchor = stickToBottom ? null : topRowAnchor();
   if (jumpLatestBtn && stickToBottom) jumpLatestBtn.hidden = true;
@@ -2227,12 +2236,11 @@ messagesList.addEventListener("scroll", () => {
 // The chat view changed size (the panel's edge dragged, the window resized, the composer grew, the
 // view shown again after Settings): following stays at the bottom, reading stays on its message.
 // Without this, the rows growing as they wrap made Chrome's scroll anchoring move the bottom away,
-// and the scroll that caused read as the user leaving it: following stopped. The observer runs right
-// after layout, before that scroll event is dispatched, so the event then reads "near the bottom".
+// and the scroll that caused read as the user leaving it: following stopped. The observer usually runs
+// before that scroll event is dispatched (the event then reads "near the bottom"), but not always —
+// Chrome 155's headless shell often dispatches it first — so the scroll handler checks the size too.
 // Reading a message near the end and widening the panel: the anchor's place can be past the furthest
 // scroll, scrollTop stops there, and the next scroll reads "near the bottom" — following again, on purpose.
 new ResizeObserver(() => {
-  if (!messagesList.clientHeight) return;                // hidden: nothing to measure
-  if (stickToBottom) scrollToBottom();
-  else restoreAnchor(readAnchor);
+  if (messagesList.clientHeight) keepPlaceOnResize();   // hidden: nothing to measure
 }).observe(messagesList);
