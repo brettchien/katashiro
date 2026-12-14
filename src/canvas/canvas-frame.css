@@ -115,7 +115,14 @@ body {
 }
 .doc td { border-bottom: 1px solid var(--ks-border-soft); }
 .doc tbody tr:last-child td { border-bottom: 0; }
-.doc img { max-width: 100%; }
+/* Images (ADR canvas §3.12): never wider than the column nor taller than the view, aspect kept; whole
+   on paper. An image canvas the text names that the host could not read: a note in its place. */
+.doc img { max-width: 100%; max-height: calc(100vh - 96px); height: auto; object-fit: contain; }
+.ks-image-missing {
+  display: inline-block; padding: 4px 10px; font-size: 0.85em; color: var(--ks-error-fg);
+  background: var(--ks-error-bg); border-left: 3px solid var(--ks-error); border-radius: 4px;
+}
+@media print { .doc img { max-height: none; break-inside: avoid; } }
 .doc hr { border: 0; border-top: 1px solid var(--ks-border); margin: 1.5em 0; }
 /* ==highlight==, ++underline++, definition lists, footnotes (ADR canvas §3.3). A footnote reference
    has no href (markdown.js), so it is a plain superscript; the ↩ back-links go nowhere and are hidden. */

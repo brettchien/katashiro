@@ -976,6 +976,27 @@
     return { dataUrl: `data:${img.mimeType};base64,${img.data}`, caption: String((ref && ref.caption) || "") };
   }
 
+  // The image canvases a markdown / slides text shows as `![…](canvas:cv_…)` (ADR canvas §3.12), as
+  // render{images}: { id: data URL }. Only image canvases of this canvas's conversation (store.read
+  // refuses another's); one that is missing, of another kind or unreadable is left out (the frame
+  // says so in its place). refIds: what they are, so a change to one re-renders this canvas.
+  // No conversationId → no refs: store.read skips its conversation check when given none.
+  let refIds = [];
+  async function refImagesOf(c, content) {
+    const refs = c.meta.conversationId && (c.meta.kind === "markdown" || c.meta.kind === "slides");
+    refIds = refs ? CanvasCore.canvasImageRefs(content, canvasId) : [];
+    const out = {};
+    for (const id of refIds) {
+      try {
+        const r = await store.read({ conversationId: c.meta.conversationId, id });
+        if (r.kind !== "image") continue;
+        const { dataUrl } = await renderPayload({ meta: r, content: r.content });
+        if (CanvasCore.isImageDataUrl(dataUrl)) out[id] = dataUrl;
+      } catch (_) { /* not shown: the frame puts a note in its place */ }
+    }
+    return out;
+  }
+
   function toFrame(msg) {
     // '*' is the only target for an opaque-origin frame; the load gate is what makes it safe.
     // The html frame gets its one render from sendHtmlRender; after that page has rendered, only
@@ -1003,8 +1024,9 @@
       finishEngine({ ok: false, error: `the canvas failed to show: ${CanvasCore.clipError(e.message)}` });
       return;
     }
+    const images = await refImagesOf(c, content);
     if (compareView) {
-      if (frame && frameReady && current === c) sendCompareRender(c, content);   // superseded while reading
+      if (frame && frameReady && current === c) sendCompareRender(c, content, images);   // superseded while reading
       return;
     }
     let normalizeText;
@@ -1013,7 +1035,7 @@
       awaitingNormalize = c.meta.agentVersion;
     }
     if (!frame || !frameReady || current !== c) return;         // superseded while reading
-    const msg = { type: "render", kind: c.meta.kind, version: c.meta.version, content, engine: tabEngine() };
+    const msg = { type: "render", kind: c.meta.kind, version: c.meta.version, content, engine: tabEngine(), images };
     if (typeof normalizeText === "string") { msg.normalizeText = normalizeText; msg.version = c.meta.agentVersion; }
     // Glow on every agent write (§3.10): the frame compares with what it showed before. With 顯示變更
     // on, held markers replace the fade (applied on rendered{}), unless a compare's markers show.
@@ -1274,8 +1296,8 @@
   // Compare tab (§3.10): the agent copy, re-sent (no reload) whenever the canvas changes. Its blocks
   // that differ from the latest glow; once they are equal (e.g. the agent wrote), it says so and
   // glows what the agent's write changed.
-  function sendCompareRender(c, content) {
-    const msg = { type: "render", kind: c.meta.kind, version: c.meta.agentVersion, content, engine: tabEngine() };
+  function sendCompareRender(c, content, images) {
+    const msg = { type: "render", kind: c.meta.kind, version: c.meta.agentVersion, content, engine: tabEngine(), images };
     const same = c.content === c.latest;
     if (!same && typeof c.latest === "string") { msg.glowAgainst = c.latest; msg.glowHold = true; }
     else if (lastRenderedVersion && c.meta.agentVersion > lastRenderedVersion) {
@@ -1862,7 +1884,14 @@
     const nc = changes[CanvasCore.NARROW_KEY];
     if (nc && !compareView) setNarrow(nc.newValue === true);
     const mc = changes[CanvasStore.metaKey(canvasId)];
-    if (!mc && !changes[CanvasStore.latestKey(canvasId)]) return;
+    if (!mc && !changes[CanvasStore.latestKey(canvasId)]) {
+      // An image canvas this one shows (§3.12) got a new image or was deleted: render again (no new
+      // version here), or moved to another conversation. Other meta-only writes (opened, seen, mirrored)
+      // change nothing shown.
+      const moved = (ch) => ch && (ch.oldValue || {}).conversationId !== (ch.newValue || {}).conversationId;
+      if (mode !== "edit" && refIds.some((id) => changes[CanvasStore.latestKey(id)] || moved(changes[CanvasStore.metaKey(id)]))) sendRender();
+      return;
+    }
     // Only the folder mirror's bookkeeping changed: update the file status, no re-render.
     if (mc && !changes[CanvasStore.latestKey(canvasId)] && CanvasMirror.onlyMirrorFieldsChanged(mc.oldValue, mc.newValue)) {
       if (current) current.meta = { ...current.meta, file: mc.newValue.file, fileSyncedVersion: mc.newValue.fileSyncedVersion };

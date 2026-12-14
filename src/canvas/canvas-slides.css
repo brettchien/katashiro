@@ -57,3 +57,9 @@ body.mode-slides { background: var(--r-background-color); }
 .reveal :is(th, td).ks-mark { width: 1.6em; }
 .reveal meter.ks-bar-track { width: 4em; height: 0.35em; }
 .reveal meter.ks-bar-track::-webkit-meter-bar { height: 0.35em; }
+/* Images (ADR canvas §3.12). One alone in its paragraph is a reveal .r-stretch (canvas-frame.js), sized
+   by reveal to the room the slide has left; the rest fit the slide, aspect kept. dracula's 95% caps and
+   block margin would leave a stretched image off-centre. */
+.reveal img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.reveal .slides section > img.r-stretch { display: block; margin: 0.2em auto; }
+.reveal .ks-image-missing { font-size: 0.45em; }
