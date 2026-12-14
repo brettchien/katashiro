@@ -104,7 +104,7 @@ function makeConv(id, data) {
     draft: null,                          // §4.8: the composer's text + staged attachments while not current (memory only)
     listEl: null,                         // its message list, built the first time it is shown (§3.5)
     unread: false,                        // P2 §5: ● — something arrived while it was not on screen
-    scrollTop: 0, stick: true,            // scroll position while hidden
+    scrollTop: 0, stick: true, anchor: null, // scroll position while hidden (anchor: sidepanel.js topRowAnchor)
     indexTimeAt: 0, indexTimeValue: 0,    // the last lastMessageAt written to conv:index, and when
   };
 }
@@ -400,6 +400,7 @@ function ensureListEl(conv) {
 function hideCurrentList() {
   if (currentConv && currentConv.listEl) {
     currentConv.scrollTop = messagesList.scrollTop;
+    currentConv.anchor = stickToBottom ? null : topRowAnchor();   // its rows may re-wrap while hidden
     currentConv.stick = stickToBottom;
     currentConv.listEl.hidden = true;
   }
@@ -431,7 +432,8 @@ function showConversation(id) {
   chatList.hidden = false;
   if (conv.unread) { conv.unread = false; renderConvTabs(); }   // P2 §5: ● goes once it is on screen
   stickToBottom = conv.stick !== false;
-  if (stickToBottom) scrollToBottom(); else messagesList.scrollTop = conv.scrollTop;
+  readAnchor = stickToBottom ? null : conv.anchor || null;
+  if (stickToBottom) scrollToBottom(); else if (!restoreAnchor(conv.anchor)) messagesList.scrollTop = conv.scrollTop;
   // A reply chip quotes a message of the conversation it was set in (a page target: was set for).
   if (replyTarget && (replyTarget.page ? replyTarget.convId !== id : !String(replyTarget.id || "").startsWith(`${id}:`))) setReplyTarget(null);
   if (switching) { closeCmdMenu(); clearComposerHint(); restoreDraft(conv); }

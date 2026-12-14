@@ -84,6 +84,11 @@ canvas §3.10) in the real canvas frame, and `scripts/smoke-editor-undo.mjs` the
 `scripts/smoke-cards.mjs` checks `::: cards` and the callouts (ADR canvas §3.3) in the real frame,
 before and after Milkdown normalization and an editor load + save (screenshots to its first argument
 or `/tmp/ks-shots/cards.png`).
+`scripts/smoke-chat-resize.mjs` checks that the side panel's chat keeps its place when the panel changes
+size: following the latest stays at the bottom, reading an older message stays on it, and a
+conversation hidden during a resize comes back on the message it was left at (the real
+`sidepanel.html` on `scripts/lib/panel-stub.mjs`, the chrome.* stub it shares with
+`smoke-multi-conversation.mjs`).
 `scripts/smoke-ask-selection.mjs` checks the frame's `selection{rect}` (where the 💬 goes, re-sent on
 scroll, dropped out of view) and `scripts/smoke-ask-popover.mjs` the Ask agent popover in the real
 `canvas.html` with stubbed `chrome.*` APIs (ADR canvas §3.7). `scripts/smoke-diagram-notice.mjs`
