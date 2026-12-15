@@ -125,7 +125,7 @@ until it is green" needs no typing from the user (Brett, 2026-12-01 21:50 TPE):
   (2026-12-01) a 🔒 card asked every time, like `canvas_delete` / `canvas_move`, because each send is
   an unattended turn on the user's quota. Dropped because the user asks for the loop in words in the
   same conversation, and a loop is cheap to undo: the chat gets a line (`🔁 <agent> set a loop —
-  every 10 min · …`, naming the old loop's schedule and prompt when it replaces one), the tab gets 🔁, the bar shows
+  every 10 min · …`, naming the old loop's interval and prompt when it replaces one), the tab gets 🔁, the bar shows
   it with **Stop**, and `max` / `until` / three disconnected sends end it on their own. Unlike a
   deleted canvas, nothing is lost. The result's `replaced` tells the agent when it replaced one.
 - Not page actions: act mode does not gate them, and they work in a background conversation (they
