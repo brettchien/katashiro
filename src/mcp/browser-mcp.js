@@ -3696,17 +3696,16 @@
     },
 
     // /loop for the agent (ADR docs/adr/loop.md §2.7): the same loop a typed /loop sets, in the
-    // calling conversation only. loop_set asks the user on a 🔒 card every time; status and stop do not.
+    // calling conversation only. No confirm card (Brett, 2026-12-15): the chat says it was set, and Stop ends it.
     "katashiro.loop_set": {
       description:
         "Set a LOOP in THIS conversation: Katashiro sends `prompt` to you again every `every` (\"5m\", " +
         "\"90s\", \"2h\", \"1d\"; 1 minute to 1 day), as a user message \"[loop #n] <prompt>\" (\"[loop #n/max]\" " +
         "with `max`) — each one starts a new turn of yours. Use it for work that must be checked again " +
-        "later (a build, a deploy, a page that changes); stop it with loop_stop once the job is done. The " +
-        "user is asked to confirm on a 🔒 card in the side panel chat every time; if they decline, do not " +
-        "answer within 2 minutes, or your turn ends first, nothing is set (\"declined\"). The first send " +
+        "later (a build, a deploy, a page that changes); stop it with loop_stop once the job is done. It is " +
+        "set at once, no confirmation: the user sees a line in the chat and a bar with Stop. The first send " +
         "is one interval from now. One loop per conversation: a new one replaces the current one (the " +
-        "card says so). `max` stops it after that many sends; `until` (\"HH:MM\", the user's local time, " +
+        "result says so). `max` stops it after that many sends; `until` (\"HH:MM\", the user's local time, " +
         "tomorrow if already past) stops it before the first send after that time. A send is skipped — not " +
         "queued — while a turn is running in this conversation or the user's side panel is closed; three " +
         "sends in a row with the agent disconnected stop it. Archiving the conversation removes it.",
@@ -3728,11 +3727,6 @@
         let r;
         try { r = await l.set(args || {}); } catch (e) { return errText(`loop_set failed: ${(e && e.message) || e}`); }
         if (r && r.error) return errText(`loop_set: ${r.error}`);
-        if (r && r.declined) {
-          if (r.declined === "skipped") return okText("declined: the turn ended before the user was asked; no loop was set");
-          if (r.declined === "ended") return okText("declined: the turn ended before the user answered; no loop was set");
-          return okText("declined: the user did not set the loop");
-        }
         return okText(`loop set${r.replaced ? " (it replaced the previous one)" : ""}: ${JSON.stringify(r.loop)}`);
       }
     },

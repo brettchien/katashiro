@@ -112,18 +112,22 @@ until it is green" needs no typing from the user (Brett, 2026-12-01 21:50 TPE):
 
 | Tool | Does |
 |---|---|
-| `katashiro.loop_set({ every, prompt, max?, until? })` | sets (or replaces) the calling conversation's loop — **after a 🔒 confirm card, every time** |
+| `katashiro.loop_set({ every, prompt, max?, until? })` | sets (or replaces) the calling conversation's loop, **at once — no confirm card** (2026-12-15, below) |
 | `katashiro.loop_status()` | the calling conversation's loop, or `{ loop: null }` |
 | `katashiro.loop_stop()` | stops it, whoever set it; no card |
 
 - Same limits and parsing as `/loop` (`LoopCore.startFromParts`): `every` is `"10m"`-style, 1 minute
   to 1 day; `until` is `"HH:MM"` local.
-- The first send is **one interval after the user's yes**, not now: the agent's own turn is still
+- The first send is **one interval after the call**, not now: the agent's own turn is still
   running, so a send now would only be skipped as busy. An `until` that comes before that first
-  send is an error (checked before the card and again after the yes): the loop never sends past it.
-- The card shows the interval, the prompt (as plain text), `max` / `until`, the first send's time
-  and the loop it replaces. A loop makes every send a new turn of the agent's — it spends the user's
-  quota unattended — so the user says yes each time, like `canvas_delete` and `canvas_move`.
+  send is an error: the loop never sends past it.
+- **No confirm card** (Brett, 2026-12-15: "we don't need consent for loop setup"). As first built
+  (2026-12-01) a 🔒 card asked every time, like `canvas_delete` / `canvas_move`, because each send is
+  an unattended turn on the user's quota. Dropped because the user asks for the loop in words in the
+  same conversation, and a loop is cheap to undo: the chat gets a line (`🔁 <agent> set a loop —
+  every 10 min · …`, naming the old loop's interval and prompt when it replaces one), the tab gets 🔁, the bar shows
+  it with **Stop**, and `max` / `until` / three disconnected sends end it on their own. Unlike a
+  deleted canvas, nothing is lost. The result's `replaced` tells the agent when it replaced one.
 - Not page actions: act mode does not gate them, and they work in a background conversation (they
   show nothing outside the conversation and take no tab).
 
@@ -142,7 +146,8 @@ Checked against developer.chrome.com/docs/extensions/reference/api/alarms (2026-
 
 1. **Shortest interval?** 1 minute, not configurable in P1. Anything denser (waiting on a build)
    belongs in a broker goal-cron, not in the browser.
-2. **Loops per conversation?** One. A new one replaces the old after a yes on a card.
+2. **Loops per conversation?** One. A typed `/loop` replaces the old one after a yes on a card;
+   the agent's `loop_set` replaces it at once (§2.7).
 3. **The broker pool (3, shared with Discord and usercron)?** Per conversation and open
    conversations only (§2.1); no global cap. Three looping conversations can fill the pool; a send
    that meets "pool exhausted" is the ordinary turn error with 重試.
@@ -151,7 +156,8 @@ Checked against developer.chrome.com/docs/extensions/reference/api/alarms (2026-
    with the panel closed comes only with multi-conversation P3 (the connection in an offscreen
    document), when "open" stretches to cover it.
 5. **Do sends go into the history?** Yes, as user messages with their `[loop #n]` prefix.
-6. **Does the agent's `loop_set` ask every time?** Yes, a 🔒 card on each call (§2.7). Stopping never asks.
+6. **Does the agent's `loop_set` ask every time?** First yes, a 🔒 card on each call; since 2026-12-15 **no**:
+   it is set at once and announced in the chat (§2.7). Stopping never asks.
 
 ## 4. Phases
 

@@ -251,7 +251,7 @@ class Conn {
       workingTab: async () => { const t = await resolveWorkingTab(st.convId); return t ? t.id : null; },
       // P1b §4.6: set_title names the calling conversation; a user title always wins.
       setTitle: (title) => setAgentTitle(st.convId, title),
-      // /loop for the agent (ADR loop §2.7): the calling conversation's loop; loop_set asks on a 🔒 card.
+      // /loop for the agent (ADR loop §2.7): the calling conversation's loop; loop_set sets it at once (no card).
       loop: {
         get: () => agentLoopStatus(st.convId),
         set: (args) => agentSetLoop(args, this, st),

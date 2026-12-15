@@ -149,10 +149,9 @@ export default [
     },
   },
   {
-    name: "the agent's loop_set asks on a 🔒 card (拒絕 / 允許), loop_status reports it, loop_stop ends it",
+    name: "the agent's loop_set sets it at once (no card), loop_status reports it, loop_stop ends it",
     async run(ctx, t) {
       const { gw, panel } = ctx;
-      const pendingCard = ".conv-messages:not([hidden]) .confirm-card.pending";
       const sid = await h.namedConversation(ctx, panel, "AgentLoop", { fresh: false });
       const convId = await h.convIdByTitle(ctx, "AgentLoop");
       gw.hold = true;
@@ -161,26 +160,15 @@ export default [
       await gw.waitPrompt((p) => p.sessionId === sid, { since });
 
       let r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_set", { every: "10s", prompt: "x" }));
-      t.check(r.isError && /shortest interval is 1 minute/.test(r.text), "under a minute refused without a card", r.text);
+      t.check(r.isError && /shortest interval is 1 minute/.test(r.text), "under a minute refused", r.text);
 
-      // 拒絕 → nothing set.
-      let call = gw.callTool(sid, "katashiro.loop_set", { every: "10m", prompt: "check the build", max: 3 });
-      await h.until(panel, (sel) => !!document.querySelector(sel), "the confirm card", pendingCard);
-      const card = await panel.evaluate((sel) => document.querySelector(sel).innerText, pendingCard);
-      t.check(/要在這段對話設定 loop/.test(card) && /every 10 min 送出：「check the build」/.test(card) && /最多 3 次/.test(card), "the card says what, how often, how many", card);
-      await panel.evaluate((sel) => document.querySelector(`${sel} .confirm-card-deny`).click(), pendingCard);
-      r = FakeGateway.text(await call);
-      t.check(/^declined: the user did not set the loop/.test(r.text), "拒絕 → declined", r.text);
+      // Set at once — no card — first send one interval out (not now: this turn is running).
+      r = FakeGateway.text(await gw.callTool(sid, "katashiro.loop_set", { every: "10m", prompt: "check the build", max: 3 }));
+      t.check(!r.isError && /^loop set: /.test(r.text), "set without a card", r.text);
+      t.check(await panel.evaluate(() => !document.querySelector(".conv-messages:not([hidden]) .confirm-card")), "no confirm card was shown");
+      const line = await panel.evaluate(() => [...document.querySelectorAll(".conv-messages:not([hidden]) .message.system")].map((e) => e.textContent).join("\n"));
+      t.check(/🔁 .* set a loop/.test(line), "the chat says the agent set a loop", line);
       let s = await loopState(ctx, convId);
-      t.check(!s.loop && !s.alarm, "nothing stored", s);
-
-      // 允許 → set, first send one interval out (not now: this turn is running).
-      call = gw.callTool(sid, "katashiro.loop_set", { every: "10m", prompt: "check the build", max: 3 });
-      await h.until(panel, (sel) => !!document.querySelector(sel), "the second confirm card", pendingCard);
-      await panel.evaluate((sel) => document.querySelector(`${sel} .confirm-card-allow`).click(), pendingCard);
-      r = FakeGateway.text(await call);
-      t.check(!r.isError && /^loop set: /.test(r.text), "允許 → set", r.text);
-      s = await loopState(ctx, convId);
       t.check(s.loop && s.alarm && s.loop.max === 3 && s.loop.nextAt - Date.now() > 9 * 60 * 1000, "stored, armed, first send ~10 min out", s.loop);
       await h.until(panel, () => !document.getElementById("loop-bar").hidden, "the loop bar");
       t.check(await tabLoop(panel, "AgentLoop"), "the tab shows 🔁");
