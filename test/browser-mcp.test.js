@@ -4220,12 +4220,6 @@ test("loop tools: the host's loop deps, their verdicts, not gated by act mode", 
   assert.deepEqual(JSON.parse((await call(d, "katashiro.loop_status")).content[0].text), { loop: { every: "10 min", prompt: "check CI" } });
   answer = { loop: {}, replaced: true };
   assert.match((await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" })).content[0].text, /replaced the previous one/);
-  for (const [state, re] of [["no", /^declined: the user did not set/], ["skipped", /before the user was asked/], ["ended", /before the user answered/]]) {
-    answer = { declined: state };
-    const r = await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" });
-    assert.equal(r.isError, undefined);
-    assert.match(r.content[0].text, re);
-  }
   answer = { error: "`every` takes an interval like 5m, 90s, 2h or 1d" };
   const bad = await call(d, "katashiro.loop_set", { every: "10m", prompt: "check CI" });
   assert.equal(bad.isError, true);

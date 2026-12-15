@@ -179,9 +179,9 @@ function handleLoopEnded(msg) {
 }
 
 // --- the agent's tools (katashiro.loop_set / loop_status / loop_stop, ADR loop §2.7) ------------
-// Bound to the calling conversation by Conn.mcpDeps (`st`). loop_set asks on a 🔒 card in the
-// agent's turn every time, like canvas_delete / canvas_move; its first send is one interval out
-// (the agent's own turn is still running). status and stop need no card: stopping is always safe.
+// Bound to the calling conversation by Conn.mcpDeps (`st`). No card (Brett, 2026-12-15): loop_set
+// sets the loop at once and says so in the chat; the bar's Stop and /loop stop end it. Its first send
+// is one interval out (the agent's own turn is still running).
 
 /** loop_status: the calling conversation's loop for the agent, or null. */
 function agentLoopStatus(convId) {
@@ -189,10 +189,7 @@ function agentLoopStatus(convId) {
   return loop ? LoopCore.agentView(loop) : null;
 }
 
-/**
- * loop_set: → { loop, replaced } | { declined: "no" | "skipped" | "ended" } | { error }.
- * The card's lines are agent text shown as plain text (confirmOutcome renders textContent).
- */
+/** loop_set: → { loop, replaced } | { error }. */
 async function agentSetLoop(args, conn, st) {
   const conv = convs.get(st.convId);
   if (!conv) return { error: "this conversation is not open in the side panel" };
@@ -203,32 +200,11 @@ async function agentSetLoop(args, conn, st) {
   const loop = LoopCore.createLoop({ convId: conv.id, ...a }, now, { delayFirst: true });
   if (LoopCore.endsBeforeFirst(loop)) return { error: LoopCore.TEXT.untilBeforeFirst };
   const old = panelLoops.get(conv.id);
-  const answer = await confirmOutcome({
-    title: `${conn.name} 要在這段對話設定 loop`,
-    lines: [
-      `${LoopCore.describeEvery(loop.everyMs)} 送出：「${RoomCore.excerpt(loop.prompt, 150)}」`,
-      [
-        `第一次 ${LoopCore.clock(loop.nextAt)}`,
-        loop.max ? `最多 ${loop.max} 次` : "",
-        loop.until != null ? `${LoopCore.clock(loop.until)} 後不再送` : "",
-      ].filter(Boolean).join("，"),
-      ...(old ? [`會取代目前的 loop（${LoopCore.statusText(old)}）。`] : []),
-      "每次送出都是這段對話裡的一則你的訊息，會讓 agent 開始新的回合；可隨時按狀態列的 Stop 或打 /loop stop 停止。",
-    ],
-  }, { conn, st, notAskedNote: `${conn.name} 的回合已結束，設定 loop 的要求未執行（沒有詢問你）。` });
-  const ok = answer === true || !!(answer && typeof answer === "object" && answer.ok === true);
-  if (!ok) return { declined: (answer && typeof answer === "object" && answer.state) || "no" };
-  if (!convs.has(conv.id)) return { error: "this conversation was closed while asking" };
-  if (conv.archiving) return { error: "this conversation is being archived" };
-  // Due one interval after the yes, not after the call (the card may have waited).
-  const at = Date.now();
-  const fresh = { ...loop, createdAt: at, nextAt: at + loop.everyMs };
-  if (LoopCore.endsBeforeFirst(fresh)) return { error: LoopCore.TEXT.untilBeforeFirst };
-  await startLoop(conv.id, fresh);
-  panelLoops.set(conv.id, fresh);
+  await startLoop(conv.id, loop);
+  panelLoops.set(conv.id, loop);
   renderLoopUi();
-  appendSystemMessage(`🔁 ${conn.name} set a loop — ${LoopCore.statusText(fresh)}. /loop stop ends it.`, conv);
-  return { loop: LoopCore.agentView(fresh), replaced: !!old };
+  appendSystemMessage(`🔁 ${conn.name} set a loop${old ? " (replacing the previous one)" : ""} — ${LoopCore.statusText(loop)}. Stop on the bar or /loop stop ends it.`, conv);
+  return { loop: LoopCore.agentView(loop), replaced: !!old };
 }
 
 /** loop_stop: → { stopped } (false when there was none). */

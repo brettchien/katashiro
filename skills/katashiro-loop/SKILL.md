@@ -36,26 +36,23 @@ In a Katashiro chat, use the Katashiro loop — not your own:
   "max": 12 }
 ```
 
-- **The user confirms on a 🔒 card, every time**, and the call waits for it (up to ~2 minutes).
-  Do not say "I've set a loop" before the result comes back; and do not end your turn while it is
-  pending — then nothing is set.
+- **It is set at once — no confirmation card.** The user sees a 🔁 line in the chat and a bar with
+  Stop. So only set a loop the user asked for (or clearly agreed to); tell them in one line what you set.
 - **Write `prompt` as a complete instruction to your future self.** The turn that reads it may be a
   fresh session with no memory of this one (≤ 4000 chars): name the thing to check and how, what
   "done" looks like, what to say each time, and to call `loop_stop` when done.
 - **Bound it.** Set `max` (`every` × `max` ≈ how long the job can reasonably take) or `until`
   (`"HH:MM"`, the user's local time). A loop with neither runs until someone stops it.
-- **The first send is one interval after the user's yes**, not now. Do the first check yourself in
+- **The first send is one interval from now**, not now. Do the first check yourself in
   this turn, then set the loop for the rest.
-- **One loop per conversation.** `loop_set` replaces the current one (the card says so); call
-  `loop_status` first if the user may have set one with `/loop`.
+- **One loop per conversation.** `loop_set` replaces the current one (the result says `replaced`);
+  call `loop_status` first if the user may have set one with `/loop`.
 - `every`: a number + `s` / `m` / `h` / `d`, 1 minute to 1 day. Pick the slowest interval that is
   still useful — every send is a turn on the user's quota.
 
 | Result | Meaning |
 |---|---|
 | `loop set: {…}` | running; tell the user in one line: interval, first send, when it ends |
-| `declined: the user did not set the loop` | they said no, did not answer in ~2 minutes, or cleared the chat — nothing set; don't ask again on your own, offer to set it if they still want it |
-| `declined: the turn ended before …` | your turn ended (the user pressed ⏹, or you ended it) — nothing set |
 | `loop_set: <error>` (bad `every`, `until` before the first send, …) | fix the arguments and call again |
 
 ## On each `[loop #n]` turn
