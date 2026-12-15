@@ -203,7 +203,8 @@ async function agentSetLoop(args, conn, st) {
   await startLoop(conv.id, loop);
   panelLoops.set(conv.id, loop);
   renderLoopUi();
-  appendSystemMessage(`🔁 ${conn.name} set a loop${old ? " (replacing the previous one)" : ""} — ${LoopCore.statusText(loop)}. Stop on the bar or /loop stop ends it.`, conv);
+  const was = old ? ` (replacing ${LoopCore.statusText(old)} — ${RoomCore.excerpt(old.prompt, 80)})` : "";
+  appendSystemMessage(`🔁 ${conn.name} set a loop${was} — ${LoopCore.statusText(loop)}. Stop on the bar or /loop stop ends it.`, conv);
   return { loop: LoopCore.agentView(loop), replaced: !!old };
 }
 
