@@ -1,7 +1,8 @@
 // ⚡ command menu (command-core.js): ⚡ and ⏹ share one slot; Ctrl/⌘+. stops and Esc does not;
 // typing "/" opens the menu and letters filter; c / r / m from ⚡; Reset session confirms on a
 // Katashiro card and sends the bare /reset (after stopping a running reply, with the queue held);
-// Switch model turns the gateway's /models list into a card and sends /model set N; typed
+// Switch model turns the gateway's /models list into a card and sends /model set N; Compact context
+// sends the bare /compact (no card) and reads the agent's "compact" tool call; typed
 // /model set N switches directly; an unknown /word and a command with attachments are refused with
 // a hint and nothing is sent; a leading space sends the text as a message. The fake gateway answers
 // the slash commands with openab's own text (test/fixtures/openab-slash-replies.json).
@@ -89,7 +90,7 @@ export default [
 
       await chord(panel, "/");
       s = await state(panel);
-      t.check(s.menu && s.items.join() === "cancel,reset,model" && s.selected === "cancel", "Ctrl+/ while replying: Cancel first and pre-selected", s);
+      t.check(s.menu && s.items.join() === "cancel,reset,compact,model" && s.selected === "cancel", "Ctrl+/ while replying: Cancel first and pre-selected", s);
       await panel.keyboard.press("Escape");
       s = await state(panel);
       t.check(!s.menu && gw.openPrompts(sid).length === 1, "Esc closes the menu, the reply goes on", s);
@@ -124,7 +125,7 @@ export default [
       await focusInput(panel);
       await panel.keyboard.type("/");
       let s = await state(panel);
-      t.check(s.menu && s.items.join() === "reset,model,cancel" && s.selected === "reset", "/ opens the menu (idle: Reset, Switch model, Cancel)", s);
+      t.check(s.menu && s.items.join() === "reset,compact,model,cancel" && s.selected === "reset", "/ opens the menu (idle: Reset, Compact, Switch model, Cancel)", s);
       await panel.keyboard.type("r");
       s = await state(panel);
       t.check(s.menu && s.items.join() === "reset" && s.selected === "reset" && s.input === "/r", "/r → only Reset session, pre-selected; letters filter, not run", s);
@@ -163,7 +164,7 @@ export default [
       // ⚡ → r: the confirm card, nothing sent yet.
       await panel.click("#cmd-btn");
       let s = await state(panel);
-      t.check(s.menu && s.items.join() === "reset,model,cancel", "⚡ opens the menu", s);
+      t.check(s.menu && s.items.join() === "reset,compact,model,cancel", "⚡ opens the menu", s);
       await panel.keyboard.press("r");
       await h.until(panel, () => !!document.querySelector(".conv-messages:not([hidden]) .command-card.pending"), "the reset card");
       const c = await card(panel);
@@ -207,6 +208,118 @@ export default [
       // Nothing of it reaches the agent's transcript.
       const hist = FakeGateway.text(await gw.callTool(sid, "katashiro.chat_history", {})).text;
       t.check(!/\/reset|\/models|\/model set|Switched to|Session reset/.test(hist), "chat_history has none of the commands or results", hist.slice(-300));
+    },
+  },
+  {
+    name: "Compact context: bare /compact, no card; the agent's compact tool call decides the line",
+    async run(ctx, t) {
+      const { gw, panel } = ctx;
+      const sid = await h.namedConversation(ctx, panel, "Compact", { fresh: false });
+      await h.send(panel, "hello");
+      await gw.waitPrompt((p) => p.sessionId === sid);
+      await h.idle(panel);
+      const lastSys = () => panel.evaluate(() => { const s = [...document.querySelectorAll(".conv-messages:not([hidden]) .system-text")]; return s.length ? s[s.length - 1].textContent : ""; });
+      const until = (line, what) => h.until(panel, (l) => { const s = [...document.querySelectorAll(".conv-messages:not([hidden]) .system-text")]; return !!s.length && s[s.length - 1].textContent.startsWith(l); }, what, line);
+
+      // ⚡ then k: runs at once, no card; the wire text is exactly "/compact", in this session.
+      const n0 = gw.compacts.length;
+      await focusInput(panel);
+      await panel.click("#cmd-btn");
+      await panel.keyboard.press("k");
+      await h.until(panel, () => [...document.querySelectorAll(".conv-messages:not([hidden]) .system-text")].some((e) => e.textContent.includes("is compacting this conversation")), "the compacting line");
+      t.check(!(await card(panel)) || !(await card(panel)).pending, "no card for Compact context");
+      await until("🗜️ Context compacted", "the compacted line");
+      t.check(gw.compacts.length === n0 + 1 && gw.compacts.at(-1) === "/compact", "exactly \"/compact\", no header", gw.compacts.at(-1));
+      const last = gw.log.filter((l) => l.method === "session/prompt").at(-1);
+      t.check(last.params.sessionId === sid && last.params.prompt.length === 1, "one text block, this session", last.params);
+      t.check((await echoes(panel)).at(-1) === "/compact", "the muted /compact echo", await echoes(panel));
+      t.check(!(await h.visibleText(panel)).includes("did not produce a response"), "openab's empty-turn warning is not shown");
+
+      // Typed, with instructions; a failed compaction says so.
+      gw.compactResult = "failed";
+      await h.send(panel, "/compact keep the API notes");
+      await until("🗜️ Compaction failed", "the failed line");
+      t.check(gw.compacts.at(-1) === "/compact keep the API notes", "the instructions go with it", gw.compacts.at(-1));
+      t.check((await state(panel)).input === "", "the composer is cleared");
+
+      // An agent without /compact takes it as a message (no compact tool call): said as not compacted.
+      gw.compactResult = "none";
+      await h.send(panel, "/compact");
+      await until("🗜️ Fake did not compact", "the not-run line");
+      t.check((await lastSys()).includes("echo: /compact"), "no compact tool call → did not compact, its reply quoted", await lastSys());
+      gw.compactResult = "completed";
+
+      // Refused while replying.
+      gw.hold = true;
+      const since = gw.prompts.length;
+      await h.send(panel, "long one");
+      await gw.waitPrompt((p) => p.sessionId === sid, { since });
+      await h.until(panel, () => !document.getElementById("stop-btn").hidden, "replying");
+      const n1 = gw.compacts.length;
+      await h.send(panel, "/compact");
+      t.check((await state(panel)).hint === "The agent is replying — stop it (⏹) or wait before compacting", "refused while replying", await state(panel));
+      t.check(gw.compacts.length === n1, "nothing sent");
+      await clearInput(panel);
+      gw.endTurn(sid, "end_turn", "ok");
+      gw.hold = false;
+      await h.idle(panel);
+    },
+  },
+  {
+    name: "Context meter beside ☁️: hidden until usage_update, grey/amber/red, per conversation; a click compacts",
+    async run(ctx, t) {
+      const { gw, panel } = ctx;
+      const meter = () => panel.evaluate(() => {
+        const e = document.getElementById("context-meter");
+        return { hidden: e.hidden, cls: e.className, text: e.textContent, title: e.title, nextIsSync: e.nextElementSibling && e.nextElementSibling.id === "sync-badge" };
+      });
+      const sid = await h.namedConversation(ctx, panel, "Meter", { fresh: false });
+      await h.send(panel, "hello");
+      await gw.waitPrompt((p) => p.sessionId === sid);
+      await h.idle(panel);
+      let m = await meter();
+      t.check(m.hidden, "hidden while the agent has said nothing about its context", m);
+      t.check(m.nextIsSync, "it sits right before ☁️", m);
+
+      gw.usage(sid, 50000);
+      await h.until(panel, () => !document.getElementById("context-meter").hidden, "the meter shows");
+      m = await meter();
+      t.check(m.text === "25%" && m.cls === "context-meter ok", "25% → grey", m);
+      t.check(m.title.includes("50k / 200k tokens"), "the tooltip has the counts", m.title);
+      gw.usage(sid, 130000);
+      await h.until(panel, () => document.getElementById("context-meter").classList.contains("warn"), "amber");
+      gw.usage(sid, 170000);
+      await h.until(panel, () => document.getElementById("context-meter").classList.contains("high"), "red");
+      t.check((await meter()).text === "85%", "85%", await meter());
+
+      // Per conversation: another one has no figure yet → hidden; back → shown again.
+      await h.newConversation(ctx, panel);
+      t.check((await meter()).hidden, "another conversation: hidden", await meter());
+      await h.switchTo(panel, "Meter");
+      await h.until(panel, () => !document.getElementById("context-meter").hidden, "back: shown");
+      t.check((await meter()).text === "85%", "its own figure", await meter());
+
+      // A click compacts this conversation; the agent's post-compaction usage turns it grey.
+      const n0 = gw.compacts.length;
+      await panel.click("#context-meter");
+      await h.until(null, () => gw.compacts.length === n0 + 1, "the click sent /compact");
+      t.check(gw.log.filter((l) => l.method === "session/prompt").at(-1).params.sessionId === sid, "to this conversation's session");
+      await h.until(panel, () => document.getElementById("context-meter").textContent === "6%", "the post-compaction figure (12k of 200k)");
+      t.check((await meter()).cls === "context-meter ok", "grey again", await meter());
+
+      // Refused while replying, with the composer hint, like ⚡ → Compact context.
+      gw.hold = true;
+      const since = gw.prompts.length;
+      await h.send(panel, "long one");
+      await gw.waitPrompt((p) => p.sessionId === sid, { since });
+      await h.until(panel, () => !document.getElementById("stop-btn").hidden, "replying");
+      const n1 = gw.compacts.length;
+      await panel.click("#context-meter");
+      t.check((await state(panel)).hint === "The agent is replying — stop it (⏹) or wait before compacting", "refused while replying", await state(panel));
+      t.check(gw.compacts.length === n1, "nothing sent");
+      gw.endTurn(sid, "end_turn", "ok");
+      gw.hold = false;
+      await h.idle(panel);
     },
   },
   {

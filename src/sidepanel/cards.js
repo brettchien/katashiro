@@ -139,6 +139,7 @@ function runCommand(cmd) {
   if (cmd.id === "loop") return runLoopCommand(cmd.arg);   // Katashiro's own (loop-ui.js): shows its own hints
   clearComposerHint();
   if (cmd.id === "reset") confirmReset(c, st);
+  else if (cmd.id === "compact") compactSession(c, st, cmd.arg);
   else if (cmd.id === "model") pickModel(c, st);
   else if (cmd.id === "model-set") setModel(c, st, cmd.arg);
   return true;
@@ -303,6 +304,26 @@ function confirmReset(c, st) {
       }
     },
   });
+}
+
+// Compact context: no card (nothing is lost on screen, and the agent keeps a summary) — the bare
+// "/compact [what to keep]", held like the other commands; the outcome is the agent's "compact" tool
+// call, said as a system line. Refused while a reply runs (CommandCore.blocker).
+async function compactSession(c, st, arg) {
+  const conv = convs.get(st.convId);
+  if (!conv) return;
+  const wire = CommandCore.compactText(arg);
+  appendCommandEcho(wire, conv);
+  appendSystemMessage(CommandCore.TEXT.compacting(c.name), conv);
+  const tools = [];
+  let line;
+  try {
+    const chunks = await withCommandHold(c, st, () => c.runRawCommand(st, wire, { timeoutMs: COMPACT_TIMEOUT_MS, tools }));
+    line = CommandCore.compactMessage(c.name, { tools, text: chunks.join("") });
+  } catch (err) {
+    line = `Compact failed: ${errText(err)}`;
+  }
+  appendSystemMessage(line, conv);
 }
 
 // Switch model: the bare /models, its numbered list as a card (current ✅); a pick runs /model set N.

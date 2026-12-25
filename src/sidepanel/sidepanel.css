@@ -357,6 +357,31 @@ body {
 @keyframes sync-pulse { 50% { opacity: 0.35; } }
 .sync-badge.empty { opacity: 0.6; }
 
+/* Context meter (beside ☁️): a ring filled to the context window's use, and the percentage. Grey,
+   then amber from 60 %, red from 80 % (CommandCore.contextMeter); a click compacts. */
+.header-actions .context-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 999px;
+  --ctx-color: #94a3b8;
+}
+.header-actions .context-meter[hidden] { display: none; }
+.header-actions .context-meter:hover { transform: translateY(-1px); }
+.context-meter .ctx-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ctx-color) calc(var(--ctx-pct, 0) * 1%), rgba(148, 163, 184, 0.25) 0);
+}
+.header-actions .context-meter.warn { --ctx-color: #f59e0b; color: #fbbf24; }
+.header-actions .context-meter.high { --ctx-color: #ef4444; color: #f87171; background: rgba(239, 68, 68, 0.12); }
+.context-meter.high .ctx-ring { animation: sync-pulse 1.6s ease-in-out infinite; }
+
 /* Main Area & Views */
 .app-main {
   flex: 1;

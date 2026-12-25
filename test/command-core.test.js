@@ -9,22 +9,23 @@ const F = require("./fixtures/openab-slash-replies.json");
 
 const ids = (items) => items.map((c) => c.id);
 
-test("the menu has exactly Cancel / Reset session / Switch model, with c / r / m", () => {
-  assert.deepEqual(C.COMMANDS.map((c) => [c.label, c.key]), [["Cancel", "c"], ["Reset session", "r"], ["Switch model", "m"]]);
+test("the menu has exactly Cancel / Reset session / Compact context / Switch model, with c / r / k / m", () => {
+  assert.deepEqual(C.COMMANDS.map((c) => [c.label, c.key]), [["Cancel", "c"], ["Reset session", "r"], ["Compact context", "k"], ["Switch model", "m"]]);
   for (const c of C.COMMANDS) assert.ok(c.desc && !c.desc.includes("\n"), `${c.id} has a one-line description`);
   assert.ok(!C.COMMANDS.some((c) => /help/i.test(c.label)), "no Help entry");
 });
 
 test("menuItems: Cancel first while replying, last when idle; a typed prefix filters", () => {
-  assert.deepEqual(ids(C.menuItems({ replying: true })), ["cancel", "reset", "model"]);
-  assert.deepEqual(ids(C.menuItems({ replying: false })), ["reset", "model", "cancel"]);
+  assert.deepEqual(ids(C.menuItems({ replying: true })), ["cancel", "reset", "compact", "model"]);
+  assert.deepEqual(ids(C.menuItems({ replying: false })), ["reset", "compact", "model", "cancel"]);
   assert.deepEqual(ids(C.menuItems({ query: "r" })), ["reset"]);
   assert.deepEqual(ids(C.menuItems({ query: "R" })), ["reset"]);
   assert.deepEqual(ids(C.menuItems({ query: "m" })), ["model"]);
   assert.deepEqual(ids(C.menuItems({ query: "models" })), ["model"]);
-  assert.deepEqual(ids(C.menuItems({ query: "c", replying: true })), ["cancel"]);
+  assert.deepEqual(ids(C.menuItems({ query: "c", replying: true })), ["cancel", "compact"]);
+  assert.deepEqual(ids(C.menuItems({ query: "co" })), ["compact"]);
   assert.deepEqual(ids(C.menuItems({ query: "help" })), []);
-  assert.deepEqual(ids(C.menuItems({ query: "" })), ["reset", "model", "cancel"]);
+  assert.deepEqual(ids(C.menuItems({ query: "" })), ["reset", "compact", "model", "cancel"]);
 });
 
 test("menuQuery: only '/' plus letters keeps the typed menu open", () => {
@@ -50,6 +51,7 @@ test("menuKey: arrows move, Enter/Tab run, Esc closes; c/r/m run only when opene
   assert.deepEqual(C.menuKey({ key: "c", via: "button" }), { type: "run", id: "cancel" });
   assert.deepEqual(C.menuKey({ key: "R", via: "button" }), { type: "run", id: "reset" });
   assert.deepEqual(C.menuKey({ key: "m", via: "button" }), { type: "run", id: "model" });
+  assert.deepEqual(C.menuKey({ key: "k", via: "button" }), { type: "run", id: "compact" });
   assert.deepEqual(C.menuKey({ key: "x", via: "button" }), { type: "pass" });
   assert.deepEqual(C.menuKey({ key: "r", via: "button", ctrlKey: true }), { type: "pass" });
   // a letter whose entry is filtered out does nothing
@@ -88,6 +90,9 @@ test("parseCommand: our commands, typed", () => {
   assert.deepEqual(C.parseCommand("/model set"), { id: "model" });
   assert.deepEqual(C.parseCommand("/model set 2"), { id: "model-set", arg: "2" });
   assert.deepEqual(C.parseCommand("/model   set   Opus (1M context)"), { id: "model-set", arg: "Opus (1M context)" });
+  assert.deepEqual(C.parseCommand("/compact"), { id: "compact", arg: "" });
+  assert.deepEqual(C.parseCommand("/Compact \n"), { id: "compact", arg: "" });
+  assert.deepEqual(C.parseCommand("/compact keep the  API\nnotes"), { id: "compact", arg: "keep the API notes" });
 });
 
 test("parseCommand: a leading space or no letter after / is a message", () => {
@@ -102,7 +107,7 @@ test("parseCommand: a leading space or no letter after / is a message", () => {
 });
 
 test("parseCommand: any other /word is unknown (never sent) — /help, /agents, paths", () => {
-  for (const s of ["/help", "/agents", "/compact", "/tmp foo", "/etc/hosts", "/reset now", "/cancel all", "/model foo", "/models 2"]) {
+  for (const s of ["/help", "/agents", "/clear", "/compactx", "/tmp foo", "/etc/hosts", "/reset now", "/cancel all", "/model foo", "/models 2"]) {
     assert.equal(C.parseCommand(s).id, "unknown", s);
   }
   assert.equal(C.parseCommand("/etc/hosts").name, "/etc/hosts");
@@ -136,6 +141,11 @@ test("blocker: when a command is refused, and why", () => {
   assert.equal(C.blocker("reset", { replying: true }), null, "reset while replying: the reply is stopped first");
   assert.equal(C.blocker("reset"), null);
   assert.equal(C.blocker("model"), null);
+  assert.equal(C.blocker("compact", { replying: true }), C.TEXT.stopBeforeCompact);
+  assert.equal(C.blocker("compact", { connected: false }), C.TEXT.notConnected);
+  assert.equal(C.blocker("compact", { running: true }), C.TEXT.commandRunning);
+  assert.equal(C.blocker("compact", { staged: 1 }), C.TEXT.pendingAttachments);
+  assert.equal(C.blocker("compact"), null);
 });
 
 test("wire text: the bare command, no header", () => {
@@ -143,6 +153,32 @@ test("wire text: the bare command, no header", () => {
   assert.equal(C.MODELS_TEXT, "/models");
   assert.equal(C.modelSetText(2), "/model set 2");
   assert.equal(C.modelSetText(" Opus "), "/model set Opus");
+  assert.equal(C.compactText(""), "/compact");
+  assert.equal(C.compactText(undefined), "/compact");
+  assert.equal(C.compactText(" keep the API notes "), "/compact keep the API notes");
+});
+
+// What openab forwards for Claude's compaction (claude-agent-acp 0.102 via openab ToolCallProgress):
+// title "compact", _meta.openab.name "compact", kind "think" (acp_server.rs tool_progress_update).
+const compactCall = (status, isNew) => ({ sessionUpdate: isNew ? "tool_call" : "tool_call_update", toolCallId: "t1", status, ...(isNew ? { title: "compact", kind: "think", _meta: { openab: { name: "compact" } } } : {}) });
+
+test("compactMessage: the compaction call's last status decides", () => {
+  assert.equal(C.compactMessage("Jelly", { tools: [compactCall("in_progress", true), compactCall("completed")], text: "_(no response)_" }), C.TEXT.compacted);
+  assert.equal(C.compactMessage("Jelly", { tools: [compactCall("in_progress", true), compactCall("failed")] }), C.TEXT.compactFailed);
+  assert.equal(C.compactMessage("Jelly", { tools: [compactCall("in_progress", true)] }), C.TEXT.compactFailed, "started, never finished");
+  // the agent's own shape (no gateway in between): title "Compact conversation", _meta tool name
+  const raw = [{ toolCallId: "a", title: "Compact conversation", status: "in_progress", _meta: { claudeCode: { toolName: "compact" } } }, { toolCallId: "a", status: "completed" }];
+  assert.equal(C.compactMessage("Jelly", { tools: raw }), C.TEXT.compacted);
+  // another tool's status does not count
+  assert.equal(C.compactMessage("Jelly", { tools: [compactCall("in_progress", true), { toolCallId: "b", title: "Bash", status: "completed" }] }), C.TEXT.compactFailed);
+});
+
+test("compactMessage: no compaction call → the agent did not compact; its reply is quoted, shortened", () => {
+  assert.equal(C.compactMessage("Mira", {}), C.TEXT.compactNotRun("Mira"));
+  assert.equal(C.compactMessage("Mira", { text: "_(no response)_" }), C.TEXT.compactNotRun("Mira"));
+  assert.equal(C.compactMessage("Mira", { text: "I can't compact.\nSorry" }), `${C.TEXT.compactNotRun("Mira")}: I can't compact. Sorry`);
+  const long = C.compactMessage("Mira", { text: "x".repeat(500) });
+  assert.ok(long.endsWith("…") && long.length < 300);
 });
 
 // --- the gateway's formats (pinned) ------------------------------------------------------------
@@ -242,4 +278,26 @@ test("replyText: the whole reply, or its last chunk when a stopped reply's stray
   assert.equal(C.replyText(null, C.parseModelList), "");
   assert.equal(C.replyText(["🔧 Available models:\n  1. A ✅\n", "\nUsage: /model set <number or name>"], C.parseModelList),
     "🔧 Available models:\n  1. A ✅\n\nUsage: /model set <number or name>", "a list split over chunks parses whole");
+});
+
+// --- the context meter -------------------------------------------------------------------------
+
+test("tokenCount: short token counts", () => {
+  assert.equal(C.tokenCount(950), "950");
+  assert.equal(C.tokenCount(1234), "1.2k");
+  assert.equal(C.tokenCount(123456), "123k");
+  assert.equal(C.tokenCount(1000000), "1.0M");
+  assert.equal(C.tokenCount(12345678), "12M");
+});
+
+test("contextMeter: percentage and level from usage_update; unusable numbers → null", () => {
+  assert.deepEqual(C.contextMeter({ used: 50000, size: 200000 }), { pct: 25, level: "ok", label: "25%", title: "Context：50k / 200k tokens（25%）。點一下壓縮這段對話（/compact）" });
+  assert.equal(C.contextMeter({ used: 119999, size: 200000 }).level, "ok");
+  assert.equal(C.contextMeter({ used: 120000, size: 200000 }).level, "warn");
+  assert.equal(C.contextMeter({ used: 160000, size: 200000 }).level, "high");
+  assert.equal(C.contextMeter({ used: 250000, size: 200000 }).pct, 100, "capped at 100");
+  assert.equal(C.contextMeter({ used: 0, size: 1000000 }).label, "0%");
+  for (const bad of [null, {}, { used: 1 }, { used: -1, size: 10 }, { used: 1, size: 0 }, { used: "1", size: 10 }, { used: NaN, size: 10 }]) {
+    assert.equal(C.contextMeter(bad), null, JSON.stringify(bad));
+  }
 });
