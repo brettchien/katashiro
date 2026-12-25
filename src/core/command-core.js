@@ -1,6 +1,6 @@
 // command-core.js — the pure half of the side panel's ⚡ command menu (Cancel / Reset session /
-// Switch model) and of typed commands (`/cancel`, `/reset`, `/models`, `/model set <N|name>`, and
-// Katashiro's own `/loop`, ADR docs/adr/loop.md).
+// Compact context / Switch model) and of typed commands (`/cancel`, `/reset`, `/compact [what to
+// keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR docs/adr/loop.md).
 //
 // Why raw commands: the OpenAB gateway answers a slash command itself only when the prompt text is
 // exactly the command (openab-core gateway.rs: `prompt.trim() == "/reset"`, handle_config_command).
@@ -12,6 +12,10 @@
 // The gateway's text formats are pinned by test/command-core.test.js against
 // test/fixtures/openab-slash-replies.json: a change on the openab side fails a test instead of
 // silently falling back to the raw text.
+//
+// /compact is the agent's own command, not the gateway's: the gateway passes it on (it is no command
+// of its own), and the agent runs it because it arrives as a text block of its own, with no header.
+// Its outcome comes back as the agent's "compact" tool call (completed / failed), not as text.
 (function (root, factory) {
   const mod = factory();
   if (typeof module !== "undefined" && module.exports) module.exports = mod;
@@ -19,11 +23,12 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  // The menu's three entries (Brett, 2026-10-22): no Help, no /help. `words` are what a typed
+  // The menu's entries (Brett, 2026-10-22; Compact context 2026-12-25): no Help, no /help. `words` are what a typed
   // `/<prefix>` filters on; `key` runs it directly when the menu was opened by ⚡ or Ctrl/⌘+/.
   const COMMANDS = Object.freeze([
     Object.freeze({ id: "cancel", label: "Cancel", desc: "Stop the agent's reply", key: "c", words: Object.freeze(["cancel"]) }),
     Object.freeze({ id: "reset", label: "Reset session", desc: "The agent forgets this conversation", key: "r", words: Object.freeze(["reset"]) }),
+    Object.freeze({ id: "compact", label: "Compact context", desc: "The agent summarises this conversation to free its context", key: "k", words: Object.freeze(["compact"]) }),
     Object.freeze({ id: "model", label: "Switch model", desc: "Pick the model this agent uses", key: "m", words: Object.freeze(["model", "models", "switch"]) }),
   ]);
   const byId = (id) => COMMANDS.find((c) => c.id === id) || null;
@@ -32,6 +37,8 @@
   const RESET_TEXT = "/reset";
   const MODELS_TEXT = "/models";
   const modelSetText = (arg) => `/model set ${String(arg).trim()}`;
+  // "/compact", or "/compact <what to keep>" (Claude Code takes instructions for the summary).
+  const compactText = (arg) => { const a = String(arg == null ? "" : arg).trim(); return a ? `/compact ${a}` : "/compact"; };
 
   // Panel strings (English UI for the command feature, per Brett's brief).
   const TEXT = Object.freeze({
@@ -43,6 +50,11 @@
     pendingQuote: "Commands don't take a ↩ quote — clear it first (Esc)",
     commandRunning: "Another command is still running",
     stopBeforeModel: "The agent is replying — stop it (⏹) before switching model",
+    stopBeforeCompact: "The agent is replying — stop it (⏹) or wait before compacting",
+    compacting: (name) => `🗜️ ${name} is compacting this conversation…`,
+    compacted: "🗜️ Context compacted — the agent keeps a summary of this conversation; the messages stay on screen",
+    compactFailed: "🗜️ Compaction failed — there may be too little to compact yet",
+    compactNotRun: (name) => `🗜️ ${name} did not compact — it may not support /compact`,
     resetDone: "🔄 Session reset — the agent starts fresh; this chat stays on screen",
     resetNothing: "🔄 Session reset — there was no active session to clear",
     // The gateway's own buffer (cancel_buffered_thread) held messages that /reset dropped unsent.
@@ -59,7 +71,7 @@
    * `query` (the text after a typed "/") keeps only the entries one of whose words starts with it.
    */
   function menuItems({ replying = false, query = "" } = {}) {
-    const order = replying ? ["cancel", "reset", "model"] : ["reset", "model", "cancel"];
+    const order = replying ? ["cancel", "reset", "compact", "model"] : ["reset", "compact", "model", "cancel"];
     const q = String(query || "").toLowerCase();
     return order.map(byId).filter((c) => !q || c.words.some((w) => w.startsWith(q)));
   }
@@ -77,7 +89,7 @@
   /**
    * A key pressed in the composer while the menu is open → what to do.
    * `via`: "typed" (opened by typing "/": letters filter, so they pass through to the composer) or
-   * "button" (⚡ or Ctrl/⌘+/: c / r / m run their command at once).
+   * "button" (⚡ or Ctrl/⌘+/: c / r / k / m run their command at once).
    * → { type: "move", delta } | { type: "run" } (the selected one) | { type: "run", id } |
    *   { type: "close" } | { type: "pass" } (let the composer have the key)
    */
@@ -114,9 +126,9 @@
   /**
    * Is the composer's raw text (NOT trimmed — a leading space makes it a message) a command?
    * Detection: the first token is "/" + a letter. → null (send it as a message) |
-   * { id: "cancel" | "reset" | "model" } | { id: "model-set", arg } | { id: "loop", arg } |
-   * { id: "unknown", name }.
-   * Anything starting like a command but not one of ours — /help, /agents, /compact, /tmp foo,
+   * { id: "cancel" | "reset" | "model" } | { id: "model-set", arg } | { id: "compact", arg } |
+   * { id: "loop", arg } | { id: "unknown", name }.
+   * Anything starting like a command but not one of ours — /help, /agents, /clear, /tmp foo,
    * /etc/hosts — is "unknown": the panel keeps the text and says there is no such command.
    */
   function parseCommand(raw) {
@@ -128,6 +140,8 @@
     if (head === "/cancel" && !rest.length) return { id: "cancel" };
     if (head === "/reset" && !rest.length) return { id: "reset" };
     if (head === "/models" && !rest.length) return { id: "model" };
+    // /compact [what to keep]: the agent's own; the rest of the text (one line) is for the summary.
+    if (head === "/compact") return { id: "compact", arg: rest.join(" ") };
     // /loop (ADR docs/adr/loop.md): Katashiro's own, never sent to the gateway; the rest of the raw
     // text (line breaks kept) is parsed by LoopCore.parseArgs.
     if (head === "/loop") return { id: "loop", arg: s.trim().slice(parts[0].length).trim() };
@@ -154,6 +168,7 @@
     if (!connected) return TEXT.notConnected;
     if (running) return TEXT.commandRunning;
     if ((id === "model" || id === "model-set") && replying) return TEXT.stopBeforeModel;
+    if (id === "compact" && replying) return TEXT.stopBeforeCompact;
     return null;                                         // reset while replying: stopped first, then reset
   }
 
@@ -282,8 +297,63 @@
     return TEXT.switched(r.name);
   }
 
+  /**
+   * The system line for a /compact, from the agent's tool calls seen while it ran (`tools`: the
+   * session/update bodies, as the gateway forwards them — openab titles a call by its tool name and
+   * puts the name in `_meta.openab.name`, so Claude's compaction is `title` "compact"; the agent itself titles it "Compact
+   * conversation") and its text (`text`; openab sends a warning for a turn with no output tokens,
+   * which a compaction is, or "_(no response)_" — never shown when the compaction call decides).
+   * The compaction's last status decides; no compaction call at all means the agent took
+   * "/compact" as a message: its reply, if any, is shown with the line.
+   */
+  function compactMessage(name, { tools = [], text = "" } = {}) {
+    const meta = (u, k) => (u._meta && u._meta[k]) || {};
+    const isCompact = (u) => !!u && (u.title === "compact" || u.title === "Compact conversation" ||
+      meta(u, "openab").name === "compact" || meta(u, "claudeCode").toolName === "compact");
+    const ids = new Set(tools.filter(isCompact).map((u) => u.toolCallId));
+    let status = null;
+    for (const u of tools) if (ids.has(u.toolCallId) && u.status) status = u.status;
+    if (status === "completed") return TEXT.compacted;
+    if (status === "failed") return TEXT.compactFailed;
+    if (ids.size) return TEXT.compactFailed;              // started, never finished: not compacted
+    const said = String(text == null ? "" : text).trim().replace(/\s+/g, " ");
+    if (!said || said === "_(no response)_") return TEXT.compactNotRun(name);
+    return `${TEXT.compactNotRun(name)}: ${said.length > 200 ? `${said.slice(0, 199)}…` : said}`;
+  }
+
+  // --- the context meter (header, beside ☁️): how full the agent's context window is -----------
+
+  // Levels (Brett, 2026-12-25: "when context window is large, we should have an indicator so user
+  // can click on to trigger compact"): grey below WARN, amber from WARN, red from HIGH.
+  const CONTEXT_WARN = 0.6;
+  const CONTEXT_HIGH = 0.8;
+
+  /** 1234 → "1.2k", 123456 → "123k", 1234567 → "1.2M". */
+  function tokenCount(n) {
+    if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+    if (n >= 1e4) return `${Math.round(n / 1e3)}k`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+    return String(n);
+  }
+
+  /**
+   * An ACP `usage_update` ({ used, size }: tokens in the context window, of its size) → what the
+   * meter shows: { pct (0–100, whole), level: "ok" | "warn" | "high", label: "62%", title }, or null
+   * when the numbers are not usable (missing, negative, size 0) — the meter then stays hidden.
+   */
+  function contextMeter(usage) {
+    const used = usage && usage.used, size = usage && usage.size;
+    if (!Number.isFinite(used) || !Number.isFinite(size) || used < 0 || size <= 0) return null;
+    const ratio = used / size;
+    const pct = Math.min(100, Math.round(ratio * 100));
+    const level = ratio >= CONTEXT_HIGH ? "high" : ratio >= CONTEXT_WARN ? "warn" : "ok";
+    const title = `Context：${tokenCount(used)} / ${tokenCount(size)} tokens（${pct}%）。點一下壓縮這段對話（/compact）`;
+    return { pct, level, label: `${pct}%`, title };
+  }
+
   return {
-    COMMANDS, TEXT, RESET_TEXT, MODELS_TEXT, modelSetText,
+    COMMANDS, TEXT, RESET_TEXT, MODELS_TEXT, modelSetText, compactText, compactMessage,
+    CONTEXT_WARN, CONTEXT_HIGH, tokenCount, contextMeter,
     menuItems, menuQuery, menuKey, moveSelection, composerShortcut, parseCommand, blocker,
     parseModelList, parseSwitchReply, parseResetReply, resetDetail, queuedCounts, withoutAskAnswers,
     replyText, resetMessage, switchMessage,

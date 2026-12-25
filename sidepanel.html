@@ -23,6 +23,8 @@
       </div>
       <div class="header-actions">
         <!-- Config sync status: ☁️ synced / ⏳ waiting for synced config / 📭 none found / ⚠️ local only. Rendered by sidepanel.js. -->
+        <!-- Context meter: how full the on-screen conversation's context window is (the agent's usage_update); a click compacts it (/compact). Rendered by sidepanel.js. -->
+        <button id="context-meter" class="context-meter" type="button" hidden><span class="ctx-ring" aria-hidden="true"></span><span class="ctx-pct"></span></button>
         <span id="sync-badge" class="sync-badge" hidden></span>
         <!-- Canvas gallery (ADR docs/adr/canvas.md §3.7): every canvas across conversations, in one tab. -->
         <button id="canvas-gallery-btn" title="畫布總覽（所有畫布）">🗂️</button>

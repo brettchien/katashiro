@@ -46,6 +46,7 @@ class SessionState {
     // while its raw prompt is out, the gateway's reply text collects in commandChunks, not a bubble.
     this.commandActive = false;
     this.commandChunks = null;
+    this.commandTools = null;      // …and its tool calls (session/update bodies), for /compact's outcome
   }
 }
 
@@ -613,6 +614,7 @@ class Conn {
         // session never asked: this conversation's cards for this agent close as `restarted`.
         st.acpSessionId = null;
         closePendingAsks(this, "restart", st.convId);
+        clearContextUsage(st.convId);
         st.opening = null;
         return this.openSession(st);
       }
@@ -681,11 +683,18 @@ class Conn {
     if (msg.method === "session/update" && msg.params && msg.params.update) {
       const sid = msg.params.sessionId;
       const st = sid ? this.stateBySession(sid) : this.cur;
+      // The context window's fill (usage_update, forwarded by the gateway after a turn and after a
+      // /compact): for the header meter, whatever is running — a turn, a command, or nothing.
+      if (msg.params.update.sessionUpdate === "usage_update") {
+        if (st) noteContextUsage(st.convId, msg.params.update);
+        return;
+      }
       // A raw command's reply (the gateway answers /reset, /models, /model set itself): collected for
       // the command, never shown as the agent's reply.
       if (st && !st.turnActive && st.commandChunks) {
         const u = msg.params.update;
         if (u.sessionUpdate === "agent_message_chunk" && u.content) st.commandChunks.push(u.content.text || "");
+        else if ((u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") && st.commandTools) st.commandTools.push(u);
         return;
       }
       // Only into a turn in flight: a turn the user stopped whose agent kept going (§1.2) must not
@@ -927,24 +936,26 @@ class Conn {
     }
   }
 
-  // A ⚡ command on the wire: `text` (exactly "/reset", "/models", "/model set N") as its own
-  // session/prompt — no [time user] header, no host line, not through the queue — because the
-  // gateway answers a slash command only when the prompt is exactly the command. Resolves with the
-  // gateway's reply chunks (CommandCore.replyText picks the text). The caller holds
+  // A ⚡ command on the wire: `text` (exactly "/reset", "/models", "/model set N", "/compact …") as
+  // its own session/prompt — no [time user] header, no host line, not through the queue — because the
+  // gateway answers a slash command only when the prompt is exactly the command, and the agent runs
+  // /compact only when it is a text block of its own. Resolves with the reply chunks
+  // (CommandCore.replyText picks the text); `tools` (an array) collects the tool calls seen meanwhile. The caller holds
   // st.commandActive (so no queued turn starts meanwhile) and has waited for any turn of this
   // session to end (the gateway refuses a second prompt on a busy session, -32001).
-  async runRawCommand(st, text) {
+  async runRawCommand(st, text, { timeoutMs = COMMAND_TIMEOUT_MS, tools = null } = {}) {
     await this.openSession(st);
     if (this.states.get(st.convId) !== st) throw new Error("conversation closed");
     if (!(this.ws && this.ws.readyState === WebSocket.OPEN && this.initialized && st.readyGen === this.socketGen && st.acpSessionId)) throw new Error("not connected");
     if (st.turnActive) throw new Error("a reply is running");
     const chunks = [];
     st.commandChunks = chunks;
+    st.commandTools = tools;
     try {
-      await this.acpRequest("session/prompt", { sessionId: st.acpSessionId, prompt: [{ type: "text", text }] }, COMMAND_TIMEOUT_MS);
+      await this.acpRequest("session/prompt", { sessionId: st.acpSessionId, prompt: [{ type: "text", text }] }, timeoutMs);
       return chunks;
     } finally {
-      if (st.commandChunks === chunks) st.commandChunks = null;
+      if (st.commandChunks === chunks) { st.commandChunks = null; st.commandTools = null; }
     }
   }
 

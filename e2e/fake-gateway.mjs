@@ -35,6 +35,9 @@ const SLASH = JSON.parse(readFileSync(new URL("../test/fixtures/openab-slash-rep
 // (ConvCore.isPoolBusyReply recognises exactly this).
 export const POOL_BUSY_TEXT = "⚠️ **Service Busy**\nAll agent sessions are in use, please try again shortly.";
 
+// openab adapter.rs SILENT_FAILURE_MSG: the text of a turn that ended with 0 output tokens.
+export const SILENT_FAILURE_TEXT = "⚠️ The agent did not produce a response. This usually indicates a backend configuration issue — not an intentional empty reply. Please try again later.";
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class FakeGateway {
@@ -56,6 +59,14 @@ export class FakeGateway {
     this.commands = [];            // every slash command openab answered itself: { sessionId, text }
     this.models = ["Default (recommended)", "Opus", "Sonnet", "Haiku", "Opus (1M context)"];
     this.currentModel = 1;         // index into models (✅)
+    // /compact is the agent's (Claude's), passed on by openab: "completed" / "failed" → its "compact"
+    // tool call, as openab forwards it, then the text openab sends for a turn with 0 output tokens
+    // (adapter.rs SILENT_FAILURE_MSG — a compaction writes no reply); "none" → the agent took
+    // it as a message (an agent without /compact) and echoes it like any prompt.
+    this.compactResult = "completed";
+    this.compacts = [];            // the text of every /compact the agent ran
+    this.compactedTokens = 12000;  // the usage_update a completed /compact reports (of contextSize)
+    this.contextSize = 200000;
   }
 
   // openab gateway.rs: the reply to a prompt that is exactly a slash command, or null (not one).
@@ -141,6 +152,22 @@ export class FakeGateway {
         // userText: what the user typed, without Katashiro's "[<time> user]" header line (and host lines).
         const userText = text.split("\n").filter((l) => !/^\[.*\]$/.test(l.trim())).join("\n").trim();
         const images = (p.prompt || []).filter((b) => b.type === "image").length;
+        if (/^\/compact(\s|$)/.test(text) && this.compactResult !== "none") {
+          if (this.openPrompts(p.sessionId).length) {
+            return this.send(ws, { jsonrpc: "2.0", id: m.id, error: { code: -32001, message: "Session busy: a prompt is already in progress" } });
+          }
+          this.compacts.push(text);
+          const tc = (update) => this.send(ws, { jsonrpc: "2.0", method: "session/update", params: { sessionId: p.sessionId, update } });
+          tc({ sessionUpdate: "tool_call", toolCallId: "compact_1", status: "in_progress", title: "compact", kind: "think", _meta: { openab: { name: "compact" } } });
+          const result = this.compactResult;
+          return void setTimeout(() => {
+            tc({ sessionUpdate: "tool_call_update", toolCallId: "compact_1", status: result });
+            // claude-agent-acp reports the context after a compaction (post_tokens), forwarded by openab.
+            if (result === "completed") this.usage(p.sessionId, this.compactedTokens, this.contextSize);
+            this.chunk(p.sessionId, SILENT_FAILURE_TEXT);
+            this.reply(ws, m.id, { stopReason: "end_turn" });
+          }, 300);
+        }
         const slash = this.slashReply(text);
         if (slash !== null) {
           if (this.openPrompts(p.sessionId).length) {
@@ -180,6 +207,11 @@ export class FakeGateway {
   }
 
   // --- what a test calls ---------------------------------------------------------------------
+
+  /** The agent's context-window fill, as openab forwards it (acp_server.rs usage_update: used, size only). */
+  usage(sid, used, size = this.contextSize) {
+    this.send(this.wsOf(sid), { jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "usage_update", used, size } } });
+  }
 
   chunk(sid, text) {
     this.send(this.wsOf(sid), { jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
