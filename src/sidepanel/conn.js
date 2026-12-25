@@ -614,6 +614,7 @@ class Conn {
         // session never asked: this conversation's cards for this agent close as `restarted`.
         st.acpSessionId = null;
         closePendingAsks(this, "restart", st.convId);
+        clearContextUsage(st.convId);
         st.opening = null;
         return this.openSession(st);
       }

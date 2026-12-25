@@ -320,6 +320,17 @@ export default [
       gw.endTurn(sid, "end_turn", "ok");
       gw.hold = false;
       await h.idle(panel);
+
+      // A reset replaces the session: the old figure no longer applies → hidden until the next usage_update.
+      gw.usage(sid, 170000);
+      await h.until(panel, () => document.getElementById("context-meter").classList.contains("high"), "red before the reset");
+      await h.send(panel, "/reset");
+      await h.until(panel, () => !!document.querySelector(".conv-messages:not([hidden]) .command-card.pending"), "the reset card");
+      await pickCard(panel, "Reset session");
+      await h.until(panel, () => document.getElementById("context-meter").hidden, "the reset hides the meter");
+      gw.usage(sid, 20000);
+      await h.until(panel, () => !document.getElementById("context-meter").hidden, "the new session's usage shows it again");
+      t.check((await meter()).text === "10%", "the new figure", await meter());
     },
   },
   {

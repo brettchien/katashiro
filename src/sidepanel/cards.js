@@ -294,7 +294,10 @@ function confirmReset(c, st) {
           return reply;
         });
         // The new session never asked this conversation's open questions: close them.
-        if (CommandCore.parseResetReply(text)) closePendingAsks(c, "restart", st.convId);
+        if (CommandCore.parseResetReply(text)) {
+          closePendingAsks(c, "restart", st.convId);
+          clearContextUsage(st.convId);
+        }
         appendSystemMessage(CommandCore.resetMessage(text), conv);
         if (droppedAnswers) appendSystemMessage(CommandCore.TEXT.askAnswersDropped(droppedAnswers), conv);
         return "Reset session";

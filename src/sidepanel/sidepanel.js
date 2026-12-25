@@ -2166,15 +2166,21 @@ function appendErrorMessage(senderName, text, onRetry) {
   maybeScroll();
 }
 
-// The stop button is shown while the conversation ON SCREEN is replying and stops only its turn
-// (P2 §5); a conversation replying in the background is stopped from its tab (⏹).
-// ⚡ takes the same slot while idle (one of the two always shows, so the layout never moves).
 // The agent's last usage_update for a conversation (memory only: unknown again after a reload, until
 // its next turn). Shown by the header meter while that conversation is on screen.
 function noteContextUsage(convId, usage) {
   const conv = convs.get(convId);
   if (!conv || !CommandCore.contextMeter(usage)) return;
   conv.contextUsage = { used: usage.used, size: usage.size };
+  if (convId === conversationId) renderContextMeter();
+}
+
+// The agent's session was replaced (/reset, or a failed resume fell back to a fresh session):
+// the old usage no longer applies, so the meter hides until the new session's first usage_update.
+function clearContextUsage(convId) {
+  const conv = convs.get(convId);
+  if (!conv || !conv.contextUsage) return;
+  conv.contextUsage = null;
   if (convId === conversationId) renderContextMeter();
 }
 
@@ -2190,6 +2196,9 @@ function renderContextMeter() {
   contextMeterBtn.setAttribute("aria-label", m.title);
 }
 
+// The stop button is shown while the conversation ON SCREEN is replying and stops only its turn
+// (P2 §5); a conversation replying in the background is stopped from its tab (⏹).
+// ⚡ takes the same slot while idle (one of the two always shows, so the layout never moves).
 function updateStopButton() {
   const replying = !!(conversationId && convReplying(conversationId));
   if (stopBtn) stopBtn.hidden = !replying;
