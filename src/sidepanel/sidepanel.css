@@ -1869,6 +1869,11 @@ button.tool-pill:focus-visible { outline: 1px solid var(--text-secondary); outli
   font-size: 12px;
 }
 
+/* The 🔗 working tab line (working-tab-decoupled §3.4): a click brings that tab forward. */
+.system-text.working-tab-line { cursor: pointer; }
+.system-text.working-tab-line:hover,
+.system-text.working-tab-line:focus-visible { color: var(--text-primary); border-color: var(--text-secondary); }
+
 /* System notices with buttons (open in another window → focus it). */
 .system-text.with-actions { display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .system-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }

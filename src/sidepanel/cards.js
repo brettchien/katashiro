@@ -79,10 +79,23 @@ function renderCmdMenu() {
   cmdBtn.setAttribute("aria-expanded", "true");
 }
 
+// /tab <words> (working-tab-decoupled §3.3): the same menu, listing tabs to pick (CommandCore.planTabCommand
+// items: label = title, desc = where, key = 1–9). Enter / a click / its key picks; Esc or typing closes it.
+function openTabPickMenu(convId, items) {
+  clearComposerHint();
+  const onPick = (id) => {
+    const it = items.find((i) => i.id === id);
+    if (it && conversationId === convId) setWorkingTabByUser(convId, it.tabId).catch(() => {});
+  };
+  cmdMenuState = { via: "pick", query: "", items, replying: onScreenReplying(), selected: 0, onPick };
+  renderCmdMenu();
+  messageInput.focus();
+}
+
 // The reply started or ended while the menu is open: re-order it (Cancel first while replying).
 function refreshCmdMenu() {
   const m = cmdMenuState;
-  if (!m || m.replying === onScreenReplying()) return;
+  if (!m || m.onPick || m.replying === onScreenReplying()) return;
   openCmdMenu(m.via, m.query);
 }
 
@@ -104,8 +117,10 @@ function cmdMenuKey(e) {
 }
 
 function runCmdMenuItem(id) {
-  const typed = cmdMenuState && cmdMenuState.via === "typed";
+  const m = cmdMenuState;
+  const typed = m && m.via === "typed";
   closeCmdMenu();
+  if (m && m.onPick) { m.onPick(id); return; }            // a /tab pick menu
   // A command picked from a typed "/re" consumes that text; from ⚡ the draft stays.
   if (runCommand({ id }) && typed) clearComposer();
 }
@@ -137,6 +152,7 @@ function runCommand(cmd) {
   });
   if (why) { showComposerHint(why); return false; }
   if (cmd.id === "loop") return runLoopCommand(cmd.arg);   // Katashiro's own (loop-ui.js): shows its own hints
+  if (cmd.id === "tab") return runTabCommand(cmd.arg);     // Katashiro's own (canvas-glue.js): no agent turn
   clearComposerHint();
   if (cmd.id === "reset") confirmReset(c, st);
   else if (cmd.id === "compact") compactSession(c, st, cmd.arg);
