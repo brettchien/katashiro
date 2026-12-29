@@ -515,10 +515,14 @@ async function panelActiveTab() {
 // active tab, which the tool's onTabUsed then makes the working tab. → { tab, fallback }
 async function pageTargetFor(convId, { ownCanvas = false } = {}) {
   const [working, active] = await Promise.all([resolveWorkingTab(convId), panelActiveTab()]);
-  return CanvasTabs.pageToolTarget({
+  const r = CanvasTabs.pageToolTarget({
     working, active, panelWindowId: typeof panelWindowId === "number" ? panelWindowId : null, ownCanvasTool: ownCanvas,
     canvasBase: canvasBase(), galleryBase: chrome.runtime.getURL("canvas-gallery.html"),
   });
+  // A working tab not in front may sit in a group the user collapsed: Chrome freezes those pages
+  // (as for Q8, §5.2), so expand it — nothing is moved or activated.
+  if (r.tab && !r.tab.active && CanvasTabs.groupOf(r.tab) !== CanvasTabs.TAB_GROUP_NONE) await expandGroup(r.tab.groupId);
+  return r;
 }
 
 // §3.4 "Sent": the working tab the last prompt of each conversation carried (ConvCore.tabContextKey),
