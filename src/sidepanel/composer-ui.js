@@ -246,6 +246,11 @@ function sendMessage() {
   // message: ours run, anything else stays in the composer with a hint. With the typed menu open,
   // send runs its selected entry, like Enter.
   if (cmdMenuState && cmdMenuState.via === "typed") { runCmdMenuItem(cmdMenuState.items[cmdMenuState.selected].id); return; }
+  // The typed /tab picker: send picks its selected tab (none listed: "/tab <words>" goes on, and says why).
+  if (cmdMenuState && cmdMenuState.via === "tab" && cmdMenuState.typed) {
+    if (cmdMenuState.items.length) { runCmdMenuItem(cmdMenuState.items[cmdMenuState.selected].id); return; }
+    closeCmdMenu();
+  }
   const cmd = CommandCore.parseCommand(messageInput.value);
   if (cmd) {
     closeCmdMenu();

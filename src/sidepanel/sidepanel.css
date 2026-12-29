@@ -1466,9 +1466,12 @@ button.tool-pill:focus-visible { outline: 1px solid var(--text-secondary); outli
   border: 1px solid rgba(38, 139, 210, 0.45);
   border-radius: 10px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  max-height: min(320px, 50vh);                         /* the /tab picker lists every tab: it scrolls */
+  overflow-y: auto;
 }
 .cmd-menu[hidden] { display: none; }
 .cmd-item {
+  flex: none;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -1483,6 +1486,8 @@ button.tool-pill:focus-visible { outline: 1px solid var(--text-secondary); outli
   cursor: pointer;
 }
 .cmd-item.selected { background: rgba(38, 139, 210, 0.35); }
+.cmd-item.disabled { cursor: default; }
+.cmd-item.disabled .cmd-item-desc { white-space: normal; }
 .cmd-item-label { flex: none; font-weight: 600; }
 .cmd-item-desc { flex: 1 1 auto; min-width: 0; color: var(--text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cmd-item-key {

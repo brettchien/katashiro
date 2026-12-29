@@ -214,7 +214,7 @@ const stopBtn = document.getElementById("stop-btn");
 const cmdBtn = document.getElementById("cmd-btn");        // ⚡ — the stop button's slot while idle
 const cmdMenu = document.getElementById("cmd-menu");
 const composerHint = document.getElementById("composer-hint");
-let cmdMenuState = null;                                 // ⚡ menu while open: { via: "typed" | "button", query, items, selected }
+let cmdMenuState = null;                                 // ⚡ menu while open: { via: "typed" | "button" | "tab" (the /tab picker, cards.js), query, items, selected }
 const jumpLatestBtn = document.getElementById("jump-latest");
 const statusIndicator = document.querySelector(".status-indicator");
 const settingsBtn = document.getElementById("settings-btn");
@@ -1178,10 +1178,13 @@ document.addEventListener("dragend", () => setDropHighlight(false));
 messageInput.addEventListener("input", () => {
   updateSendEnabled();
   clearComposerHint();
-  // "/" first in the composer opens the command menu; letters after it filter (CommandCore.menuQuery).
-  const query = CommandCore.menuQuery(messageInput.value);
-  if (query !== null) openCmdMenu("typed", query, cmdMenuState && cmdMenuState.items[cmdMenuState.selected].id);
-  else if (cmdMenuState && cmdMenuState.via === "typed") closeCmdMenu();
+  // "/tab " (the space) opens the tab picker at once; words after it filter it (cards.js tabPickerInput).
+  // Otherwise "/" first in the composer opens the command menu; letters after it filter (CommandCore.menuQuery).
+  const tabQuery = CommandCore.tabPickerQuery(messageInput.value);
+  const query = tabQuery === null ? CommandCore.menuQuery(messageInput.value) : null;
+  if (tabQuery !== null) tabPickerInput(tabQuery);
+  else if (query !== null) openCmdMenu("typed", query, cmdMenuState && cmdMenuState.via === "typed" ? cmdMenuState.items[cmdMenuState.selected].id : null);
+  else if (cmdMenuState && (cmdMenuState.via === "typed" || (cmdMenuState.via === "tab" && cmdMenuState.typed))) closeCmdMenu();
   messageInput.style.height = "auto";
   messageInput.style.height = (messageInput.scrollHeight - 2) + "px";
 });
