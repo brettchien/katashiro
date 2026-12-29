@@ -86,7 +86,7 @@ discussion):
 | Q3 | MVP | After a browser restart | Back to the last conversation (16:31) |
 | Q4 | MVP | Where is the conversation list? | Only a tab strip at the top of the panel, at most 3 conversations (16:30) |
 | Q5 | P1b | Other conversations' tab groups on switch | **Not collapsed:** a conversation's group stays as long as the conversation is in the panel's tab strip; archive closes it (§4.5). Brett 2026-10-13 16:01 TPE (replaces "collapse on switch", 16:32 of 10-12) |
-| Q6 | P1b | Sending while the active tab is not the working tab | Switch to the working tab, only at the moment the user sends, never mid-turn (16:32) |
+| Q6 | P1b | Sending while the active tab is not the working tab | ~~Switch to the working tab, only at the moment the user sends, never mid-turn (16:32)~~ **Superseded 2026-12-29** by [working-tab-decoupled](./working-tab-decoupled.md): page tools act on the working tab by id; nothing is pulled forward at send |
 | Q7 | P2 | Background concurrency | 3, from Q4; the pool is shared, so pool exhausted must be handled |
 | Q8 | P2 | A background conversation touches the tab the user is on | Error; the agent uses a tab of its own group (16:33) |
 | Q9 | P2 | A background turn finishes | Chrome notification + tab-strip mark (16:33) |
