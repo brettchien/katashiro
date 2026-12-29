@@ -511,13 +511,12 @@ async function panelActiveTab() {
 }
 
 // working-tab-decoupled §3.1: the tab a page tool of the conversation ON SCREEN acts on — its
-// working tab by id (in this window, scriptable, or our canvas for an ownCanvas tool), else the
-// active tab, which the tool's onTabUsed then makes the working tab. → { tab, fallback }
-async function pageTargetFor(convId, { ownCanvas = false } = {}) {
+// working tab by id when it is in this window (the dispatch refuses one the tool cannot run on),
+// else the active tab, which the tool's onTabUsed then makes the working tab. → { tab, fallback }
+async function pageTargetFor(convId) {
   const [working, active] = await Promise.all([resolveWorkingTab(convId), panelActiveTab()]);
   const r = CanvasTabs.pageToolTarget({
-    working, active, panelWindowId: typeof panelWindowId === "number" ? panelWindowId : null, ownCanvasTool: ownCanvas,
-    canvasBase: canvasBase(), galleryBase: chrome.runtime.getURL("canvas-gallery.html"),
+    working, active, panelWindowId: typeof panelWindowId === "number" ? panelWindowId : null,
   });
   // A working tab not in front may sit in a group the user collapsed: Chrome freezes those pages
   // (as for Q8, §5.2), so expand it — nothing is moved or activated.

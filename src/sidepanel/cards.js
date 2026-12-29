@@ -652,7 +652,10 @@ function askCard(spec, conn, st = conn.cur) {
   submit = (raw) => {
     const answer = AskCore.normalizeAnswer(spec, raw);
     if (!answer || !entry.ask.answer(answer)) return;
-    conn.enqueue(RoomCore.framePrompt({ timestamp: Date.now(), senderName: "user" }, AskCore.answerMessage(id, answer)), [], entry.state, null, { askAnswer: true });
+    // Behind any user send of that conversation still waiting for its tab block (§3.4): synchronous
+    // when none is pending (review #243: Mira).
+    const framed = RoomCore.framePrompt({ timestamp: Date.now(), senderName: "user" }, AskCore.answerMessage(id, answer));
+    enqueueInOrder(entry.conversationId, null, () => { if (!entry.state || conn.states.get(entry.state.convId) === entry.state) conn.enqueue(framed, [], entry.state, null, { askAnswer: true }); });
   };
 
   // Asked in the turn (AskCore.canAsk guarantees one): the card sits in it, above the reply. P2 §5:

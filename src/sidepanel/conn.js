@@ -225,7 +225,7 @@ class Conn {
       backgroundTab: st.convId === conversationId ? undefined : (o) => backgroundTabFor(st.convId, o),
       // working-tab-decoupled §3.1: on screen, page tools act on the working tab by id (else the
       // active tab of the panel's window, which then becomes the working tab), never activating it.
-      pageTarget: st.convId === conversationId ? (o) => pageTargetFor(st.convId, o) : undefined,
+      pageTarget: st.convId === conversationId ? () => pageTargetFor(st.convId) : undefined,
       // Per-tool activity signal for the chat transcript: name + outcome + MASKED args/summary/ms
       // (browser-mcp.js applies each tool's redact hook; raw args never reach the UI).
       onToolCall: (info) => this.renderToolActivity(info, st),

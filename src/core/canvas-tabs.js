@@ -351,21 +351,15 @@
     return list.find((t) => t && urlOf(t) === saved.url) || null;
   }
 
-  // A page tool can run on it: an http(s) page (chrome://, file://, blank and extension pages have
-  // no scriptable origin, browser-mcp.js pageOrigin).
-  const scriptable = (t) => /^https?:/i.test(urlOf(t));
-
   /**
    * working-tab-decoupled §3.1: the tab a page tool of the conversation ON SCREEN acts on.
    * `working` = its working tab, re-validated (pickWorkingTab), or null; `active` = the active tab of
-   * the panel's window, or null; `ownCanvasTool` = the tool may look at Katashiro's own canvas or
-   * gallery tab (screenshot); `canvasBase` / `galleryBase` = chrome.runtime.getURL of canvas.html /
-   * canvas-gallery.html. The working tab wins when it is in the panel's window and scriptable (or our
-   * canvas / gallery tab, for an ownCanvas tool); else the active tab, and `fallback` says it then
-   * becomes the working tab (true only when it is not already the working tab).
+   * the panel's window, or null. The working tab wins whenever it is in the panel's window, even
+   * one this tool cannot run on (the dispatch refuses there); else the active tab, and `fallback`
+   * says it then becomes the working tab (true only when it is not already the working tab).
    * → { tab: tab | null, fallback }
    */
-  function pageToolTarget({ working, active, panelWindowId = null, ownCanvasTool = false, canvasBase = "", galleryBase = "" } = {}) {
+  function pageToolTarget({ working, active, panelWindowId = null } = {}) {
     if (working && (!Number.isInteger(panelWindowId) || working.windowId === panelWindowId)) {
       // A working tab in this window is THE target even when this tool cannot run there (a DOM tool
       // on a canvas, a chrome:// page): the dispatch then refuses with its usual reason. Never fall

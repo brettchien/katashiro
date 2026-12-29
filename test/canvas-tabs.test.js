@@ -401,7 +401,7 @@ test("pageToolTarget: the working tab in the panel's window, else the active tab
   const GALLERY = "chrome-extension://abc/canvas-gallery.html";
   const page = tab({ id: 5, windowId: 7, url: "https://work.example/a" });
   const front = tab({ id: 6, windowId: 7, url: "https://mail.example/", active: true });
-  const at = (o) => T.pageToolTarget({ panelWindowId: 7, canvasBase: BASE, galleryBase: GALLERY, ...o });
+  const at = (o) => T.pageToolTarget({ panelWindowId: 7, ...o });
   // the working tab wins, not activated, no fallback — even with another tab in front
   assert.deepEqual(at({ working: page, active: front }), { tab: page, fallback: false });
   // none yet: the active tab, which then becomes the working tab
@@ -416,16 +416,14 @@ test("pageToolTarget: the working tab in the panel's window, else the active tab
   assert.deepEqual(at({ working: settings, active: front }), { tab: settings, fallback: false });
   const blank = tab({ id: 5, windowId: 7, url: "" });
   assert.deepEqual(at({ working: blank, active: front }), { tab: blank, fallback: false });
-  // our canvas / gallery tab: only for an ownCanvas tool (screenshot)
+  // our canvas / gallery tab: the target for every tool (screenshot may look at it; a DOM tool is refused there)
   const cv = canvas({ windowId: 7 });
-  assert.deepEqual(at({ working: cv, active: front, ownCanvasTool: true }), { tab: cv, fallback: false });
-  // a DOM tool with a canvas working tab: the canvas (refused there with the own-canvas reason), not the user's tab
   assert.deepEqual(at({ working: cv, active: front }), { tab: cv, fallback: false });
   const gal = tab({ id: 11, url: GALLERY });
-  assert.deepEqual(at({ working: gal, active: front, ownCanvasTool: true }), { tab: gal, fallback: false });
+  assert.deepEqual(at({ working: gal, active: front }), { tab: gal, fallback: false });
   // a compare tab as the working tab: still the target (screenshot may look at it); never the user's tab
   const cmp = canvas({ url: `${BASE}?id=cv_1&view=agent` });
-  assert.deepEqual(at({ working: cmp, active: front, ownCanvasTool: true }), { tab: cmp, fallback: false });
+  assert.deepEqual(at({ working: cmp, active: front }), { tab: cmp, fallback: false });
   // nothing in front either
   assert.deepEqual(at({ working: null, active: null }), { tab: null, fallback: false });
   // unknown panel window: the working tab still counts
