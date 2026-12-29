@@ -15,15 +15,20 @@ them.
 - The current chat is a **Katashiro** chat (its browser tunnel is attached). Not in Discord/Slack
   threads or cron turns.
 - Write tools (click, type, fill_form, navigate, new_tab, switch_tab, close_tab, …) need **act
-  mode** on. With act mode off you can still read, but only the active tab: switching tabs is a
+  mode** on. With act mode off you can still read, but only your working tab: switching tabs is a
   write.
 
 ## 1. See the page: snapshot first
 
-1. **Which tab?** If the user says "this page", the target is the active tab of their window. If
-   you need another tab, `katashiro.tabs`, then `katashiro.switch_tab` by `url` substring (more
-   stable than `index`, which shifts as tabs open and close). `switch_tab` only reaches tabs in the
-   side panel's window (`your window` in `tabs`); for a tab in another window, `new_tab` its URL.
+1. **Which tab?** Page tools act on your **working tab**, whatever tab the user has in front. The
+   user's message names it first, `[katashiro] working tab: "<title>" <url>`, whenever it changed;
+   `[katashiro] user is viewing: …` means they are looking at another tab. With no working tab yet,
+   the first page tool takes the tab in front. If the user says "this page" and is viewing another
+   tab, ask them to type `/tab` (it makes the tab in front your working tab), or `switch_tab` to it
+   when they clearly asked you to. Otherwise do not switch: only when the page you need is in
+   another tab, `katashiro.tabs`, then `katashiro.switch_tab` by `url` substring (more stable than
+   `index`, which shifts as tabs open and close). `switch_tab` only reaches tabs in the side
+   panel's window (`your window` in `tabs`); for a tab in another window, `new_tab` its URL.
    When your conversation is in the background (§5), the user's tab is out of reach: tell them,
    and ask them to switch back to this conversation.
 2. **`katashiro.snapshot`** — the accessibility tree with a `ref` on each interactive element and a
@@ -100,10 +105,14 @@ asks for a login or a 2FA code, stop and tell the user.
 
 ## 5. Your tabs
 
-Each conversation has its own **tab group** and a **working tab** (the last tab you acted on).
-`new_tab` puts tabs in your group. `switch_tab` with `tab: "working"` returns to it. When this
-conversation is not the one on screen, page tools act on the working tab in the background and
-never take the user's screen. Close the tabs you opened when the task is done
+Each conversation has its own **tab group** and a **working tab** (the last tab you acted on,
+opened or switched to, or the one the user picked with `/tab` or 💬 Ask agent). Page tools act on
+it by id without bringing it forward, so the user can keep browsing while you work; they see your
+tool lines, and a 🔗 line in the chat shows that tab when clicked. `screenshot` is the exception:
+Chrome captures only the tab in front, so it brings your working tab forward and leaves it there.
+`new_tab` puts tabs in your group. `switch_tab` with `tab: "working"` brings it to the front.
+When this conversation is not the one on screen, page tools also act on the working tab in the
+background and never take the user's screen. Close the tabs you opened when the task is done
 (`close_tab` by `url`; in the background it needs `url` or `index`), unless the user wants to keep
 them.
 

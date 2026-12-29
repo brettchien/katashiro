@@ -4,8 +4,16 @@ The full list of `katashiro.*` tools the extension serves to the agent over the 
 
 ## The tools we serve
 
-Most tools act on the **active tab** (`tabs.query({ active: true, lastFocusedWindow: true })`);
-DOM work runs injected in the page via `chrome.scripting.executeScript`. The exception is the
+Most tools (the **page tools**) act on the conversation's **working tab**, by tab id, whichever tab the
+user has in front ([working-tab-decoupled ADR](adr/working-tab-decoupled.md)): the last tab its agent
+acted on, opened or switched to, or the tab the user named with `/tab` or 💬 Ask agent. It must be in
+the side panel's window and a scriptable http(s) page (or Katashiro's canvas tab, for `screenshot`);
+otherwise the **active tab** of the panel's window is used and becomes the working tab (a 🔗 line in
+the chat says so). The tab is never activated — except by `screenshot`, which brings it to the front,
+captures, and leaves it there (Chrome captures only the tab in front). When the working tab changed
+since the last prompt, or the user is viewing another tab, the user's next message carries
+`[katashiro] working tab: "<title>" <url>` (and `[katashiro] user is viewing: …`) first; URLs lose
+their query and fragment. DOM work runs injected in the page via `chrome.scripting.executeScript`. The exception is the
 **tab-management** tools (`tabs`, `new_tab`, `switch_tab`, `close_tab`, `reopen_tab`, `tab_update`,
 `tab_groups`, `group_tabs`, `ungroup_tabs`, `update_tab_group`, `split_tabs`, `unsplit_tabs`) — they operate on the browser's tab set,
 not a single page, so they don't require (and aren't blocked by) a scriptable active tab; opening
@@ -63,7 +71,7 @@ cheapest way to perceive the page — with a CSS `selector` as a fallback. Actio
 | `katashiro.update_tab_group` | **write** | `groupId`, `title?`, `color?`, `collapsed?` | Renames, recolors, collapses or expands a group. |
 | `katashiro.split_tabs` | **write** | `tabs[]` (2 tabs, or 1 — or none, for the active tab — + `openUrl`) of `index`\|`url`, `openUrl?`, `side?` (`left`\|`right`) | Chrome Split View: puts two tabs side by side (if they aren't adjacent, the second is moved right after the first; adjacent tabs keep their order), or opens `openUrl` in a new tab split with the given one, or with the active tab when `tabs` is empty (right by default). Both must share window, pinned and group state. Page tools still act on the **active pane**. Chrome 155+, feature-detected. |
 | `katashiro.unsplit_tabs` | **write** | `splitViewId`\|`index`\|`url`\|— | Turns a Split View back into two independent tabs (by split id, either member tab, or the active tab's split). Chrome 155+. Pane width, orientation and swapping are not exposed to extensions. |
-| `katashiro.wait_for` | read | `selector`\|`text`, `timeout?` | Polls until the element/text appears (never a fixed sleep), then returns the snapshot. |
+| `katashiro.wait_for` | read | `selector`\|`text`, `timeout?` | Polls until the element/text appears (never a fixed sleep), then returns the snapshot. The extension times the polling (one short check injected every 100 ms), so a hidden working tab, whose own timers Chrome throttles, does not slow it. |
 | `katashiro.click` | **write** | `ref`+`snapshotId`\|`selector`, `button?` (`left`\|`right`), `doubleClick?` | Clicks the element; `button: "right"` fires `contextmenu` (the page's own menu), `doubleClick` emits two clicks + `dblclick`. Like a real click it focuses an editable target — the element or its nearest `input` / `textarea` / `select` / contenteditable ancestor (e.g. a rich-text editor) — so `paste_image` with no ref lands there; buttons, options and menu items keep the focus where it was. Returns the updated snapshot. Stale-ref checked. |
 | `katashiro.click_text` | **write** | `description` | Clicks the element that best matches a description in words ("the login button"): Jev picks a ref from a fresh snapshot, then it clicks like `click`. Returns which element was chosen plus the snapshot. Needs a Jev token; refused without one — use `click` with a ref. |
 | `katashiro.type_text` | **write** | `description`, `text` | Types into the field that best matches a description ("the search box"), chosen by Jev the same way; then like `type`. Needs a Jev token. |

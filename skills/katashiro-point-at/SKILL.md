@@ -13,9 +13,13 @@ heaviest. Pick the lightest that works.
 
 - The current chat is a **Katashiro** chat (its browser tunnel is attached), so `katashiro.*` tools
   are available. Not in Discord/Slack threads or cron turns.
-- The thing to point at is in the **active tab** (the one the user is looking at). If it is in
-  another tab: with act mode on, `katashiro.switch_tab` first and say so; `switch_tab` is a write
-  tool, so with act mode off ask the user to switch to that tab themselves.
+- Page tools act on your **working tab** (named in the `[katashiro] working tab` line of the
+  user's message), not necessarily the tab in front. The user sees a glow only when that tab is in
+  front: if the message also says `[katashiro] user is viewing: …` (another tab), point at the
+  tab they mean — ask them to type `/tab` if it is the one they are viewing, or bring yours
+  forward with `katashiro.switch_tab` (`tab: "working"`) and say so. `switch_tab` is a write
+  tool, so with act mode off ask the user to switch (a click on the 🔗 line in the chat shows the
+  working tab).
 
 ## 1. One element on a page → `katashiro.highlight` (default)
 
@@ -62,7 +66,7 @@ keep emphasis while the user scrolls.
   shadows and opacity only.
 - **Always clean up**: call `katashiro.inject_css` with `{clear: true}` when you are done or the
   user moves on, and tell the user it is temporary (it also disappears on reload).
-  - `clear` works on the **active tab** only. Clear **before** `switch_tab`, or the old tab keeps
+  - `clear` works on your **working tab** only. Clear **before** `switch_tab`, or the old tab keeps
     the CSS.
   - `clear` removes every sheet Katashiro injected into that tab, including styles the user asked
     for earlier (e.g. a reading theme). If there are any, re-apply them after clearing, or tell
@@ -70,8 +74,9 @@ keep emphasis while the user scrolls.
 - Never hide content the user needs, and never restyle a page to look like something it is not
   (fake banners, fake buttons). Emphasise; don't alter.
 - **Not for canvases.** `inject_css` never reaches a canvas tab (a `chrome-extension://` page):
-  in the conversation on screen it is refused there; in a background conversation it acts on your
-  **working tab** — some web page, not the canvas the user is looking at. For canvases use
+  in the conversation on screen it is refused there (and when your working tab is a canvas it acts
+  on the web page in front instead); in a background conversation it acts on your **working tab** —
+  some web page, not the canvas the user is looking at. For canvases use
   `katashiro.canvas_inject_css` (§4).
 
 ## 3. A part of a Katashiro canvas → `katashiro.canvas_highlight`

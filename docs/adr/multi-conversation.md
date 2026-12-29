@@ -476,7 +476,8 @@ still run only in the current conversation (§3.5); P2 lifts that.
 - **Re-validated before use** (`CanvasTabs.pickWorkingTab`): the tab with that id, if it still
   exists and shows the same origin (the user or agent may have navigated it); else, after a browser
   restart (tab ids are reused), an open tab with exactly that URL; else none.
-- **Q6:** when the user presses send (the composer; not an ask-card answer or a canvas push, where
+- ~~**Q6:**~~ **Superseded 2026-12-29** by [working-tab-decoupled](./working-tab-decoupled.md) (page tools of
+  the conversation on screen act on the working tab by id; nothing is pulled forward at send). Was: when the user presses send (the composer; not an ask-card answer or a canvas push, where
   the user is looking at the card or the canvas on purpose) and the active tab of the panel's window
   is not that conversation's working tab, Katashiro activates the working tab at that moment, never
   during the turn. A working tab in another window is not pulled forward (that would move the
