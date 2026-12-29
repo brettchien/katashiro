@@ -480,7 +480,8 @@ async function noteWorkingTab(convId, tabId, { opened = false, fallback = false,
     grouped = gid != null;
     if (grouped && convId !== conversationId) await expandGroup(gid);
   }
-  conv.workingTab = { id: tab.id, url: tab.url || tab.pendingUrl || "", at: Date.now() };
+  const session = await tabSession();
+  conv.workingTab = { id: tab.id, url: tab.url || tab.pendingUrl || "", at: Date.now(), ...(session ? { session } : {}) };
   saveConv(conv);
   if (front) appendWorkingTabLine(convId, tab, { screenshot: true });
   else if (announce === "always" || ((fallback || announce === "change") && changed)) appendWorkingTabLine(convId, tab);
@@ -527,14 +528,22 @@ async function pageTargetFor(convId) {
 // §3.4 "Sent": the working tab the last prompt of each conversation carried (ConvCore.tabContextKey),
 // memory only — a panel reload sends the block again once.
 const tabContextSent = new Map();
-// At a user send: the [katashiro] working tab block for conversation `convId`, or null (nothing
-// changed and the user is viewing it). Recorded as sent here: the caller puts it in the prompt.
+// At a user send: the working tab and the tab in front, looked up (async) → { working, viewing }.
 async function tabContextFor(convId) {
   const [working, viewing] = await Promise.all([resolveWorkingTab(convId), panelActiveTab()]);
-  const block = ConvCore.tabContextBlock({ working, viewing, lastSent: tabContextSent.get(convId) || null });
-  if (block) tabContextSent.set(convId, ConvCore.tabContextKey(working));
+  return { working, viewing };
+}
+// …and, right when that prompt is queued (in order, enqueueInOrder), the [katashiro] working tab
+// block for it or null (nothing changed and the user is viewing it), recorded as sent only then: a
+// send that never reached the queue leaves it unsent (review #243 F2: Orca).
+function takeTabContext(convId, snap) {
+  if (!snap) return null;
+  const block = ConvCore.tabContextBlock({ working: snap.working, viewing: snap.viewing, lastSent: tabContextSent.get(convId) || null });
+  if (block) tabContextSent.set(convId, ConvCore.tabContextKey(snap.working));
   return block;
 }
+// A queue dropped unsent (Conn.dropQueued) may have held the block: send it again next time.
+function forgetTabContext(convId) { tabContextSent.delete(convId); }
 
 // Q8 (§5.2) safeguard: Katashiro never collapses a conversation's group (Q5), but the user may do
 // so by hand, and Chrome freezes the pages of a collapsed tab group (a freezing vote per tab) — a
@@ -548,13 +557,33 @@ async function expandGroup(gid) {
   } catch (_) { /* gone: the tab check already decided */ }
 }
 
-// §4.3: the working tab, re-validated (same id + origin, else the exact URL), or null.
+// §4.3: the working tab, re-validated (CanvasTabs.pickWorkingTab: by id in this browser session;
+// across a restart, same id + origin, else the exact URL), or null.
 async function resolveWorkingTab(convId) {
   const conv = convs.get(convId);
   if (!conv || !conv.workingTab) return null;
   let tabs = [];
   try { tabs = await chrome.tabs.query({}); } catch (_) { return null; }
-  return CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs });
+  return CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs, session: await tabSession() });
+}
+
+// The browser session a saved working tab id belongs to (pickWorkingTab): a random token in
+// storage.session, which lives until the browser quits (tab ids are reused after a restart) — or the
+// extension reloads, where the saved tab then gets the cross-session origin / URL check. Shared by
+// the panels of every window (read back after the write, so two panels starting together agree).
+let tabSessionPromise = null;
+function tabSession() {
+  if (!tabSessionPromise) tabSessionPromise = (async () => {
+    const key = "katashiro.tabSession";
+    try {
+      const got = await chrome.storage.session.get(key);
+      if (got && typeof got[key] === "string") return got[key];
+      await chrome.storage.session.set({ [key]: crypto.randomUUID() });
+      const back = await chrome.storage.session.get(key);
+      return back && typeof back[key] === "string" ? back[key] : null;
+    } catch (_) { return null; }
+  })();
+  return tabSessionPromise;
 }
 
 // P2 Q8 (§5): the tab a conversation NOT on screen may act on — the one it names (switch_tab,
@@ -685,7 +714,7 @@ function applyGroupSwitch() {
     const groupId = await storedCanvasGroupId(cur);
     const others = await CanvasTabs.otherGroupIds([...convs.keys()], cur, storedGroupIdOnly);
     const conv = convs.get(cur);
-    const working = conv && conv.workingTab ? CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs }) : null;
+    const working = conv && conv.workingTab ? CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs, session: await tabSession() }) : null;
     const plan = CanvasTabs.planGroupSwitch({ tabs, groupId, otherGroupIds: others, workingTabId: working ? working.id : null });
     if (cur !== conversationId) return;                  // switched again meanwhile: the next run decides
     if (plan.activate != null) await chrome.tabs.update(plan.activate, { active: true });

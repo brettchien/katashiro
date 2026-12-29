@@ -1277,8 +1277,8 @@ messagesList.addEventListener("click", (e) => {
 // input box and the canvas's Send to agent / Send error (which compose their text in the canvas tab,
 // §3.7). `files` (optional): dropped text files, expanded after the text in what the agent
 // receives. Returns the agents it was enqueued to ([] or [its agent]).
-// `tabBlock`: a Promise of the composer send's [katashiro] working tab block (or null), put first in
-// the prompt (working-tab-decoupled §3.4); not in the bubble.
+// `tabBlock`: a Promise of the composer send's tab lookup (tabContextFor, or null); its [katashiro]
+// working tab block (takeTabContext) goes first in the prompt (working-tab-decoupled §3.4); not in the bubble.
 function postUserText(text, images, replyTo, files, pageAt, tabBlock = null) {
   images = images || [];
   files = files || [];
@@ -1320,7 +1320,10 @@ function postUserText(text, images, replyTo, files, pageAt, tabBlock = null) {
   if (st && st.resendPending && !st.turnActive && !st.promptQueue.length) st.resendPending = false;
   // Its own session state, named: a deferred enqueue must not follow the panel to another conversation.
   const target = st || c.cur;
-  enqueueInOrder(conversationId, tabBlock, (block) => { if (c.states.get(target && target.convId) === target) c.enqueue(ConvCore.withTabContext(framed, block), images, target, msgId); });
+  enqueueInOrder(conversationId, tabBlock, (snap) => {
+    if (c.states.get(target && target.convId) !== target) return;
+    c.enqueue(ConvCore.withTabContext(framed, takeTabContext(target.convId, snap)), images, target, msgId);
+  });
   return [c];
 }
 

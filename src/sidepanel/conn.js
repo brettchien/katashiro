@@ -759,6 +759,7 @@ class Conn {
     st.askAnswers.clear();
     st.pendingImages.length = 0;
     st.resendPending = false;
+    forgetTabContext(st.convId);                         // the dropped prompts may have carried the tab block
     this.inState(st, () => appendSystemMessage(RoomCore.queueDroppedText(this.name, promised)));
     updateStopButton();                                  // refreshes the ⚡ cards' queued count too
   }

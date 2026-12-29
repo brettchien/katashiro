@@ -338,15 +338,20 @@
   }
 
   /**
-   * The conversation's working tab (§4.3), re-validated: the tab with the saved id if it still shows
-   * the same origin (the user or the agent may have navigated it since); else (tab ids are reused after
-   * a browser restart) the first open tab with exactly the saved URL; else null.
-   * saved = { id, url } | null.
+   * The conversation's working tab (§4.3), re-validated. Saved in this browser session (`session`,
+   * a token kept in storage.session, matches saved.session): the tab with the saved id, wherever it
+   * has navigated since, or null once it is closed — never another tab (working-tab-decoupled §3.1:
+   * a redirect or a link the agent followed must not move the target to the tab in front; review
+   * #243: Orca). Saved in an earlier session (tab ids are reused after a browser restart) or with no
+   * token: the tab with the saved id if it still shows the same origin; else the first open tab with
+   * exactly the saved URL; else null.
+   * saved = { id, url, session? } | null.
    */
-  function pickWorkingTab({ saved, tabs }) {
+  function pickWorkingTab({ saved, tabs, session = null }) {
     if (!saved || typeof saved.url !== "string") return null;
     const list = tabs || [];
     const byId = list.find((t) => t && t.id === saved.id);
+    if (session && saved.session === session) return byId || null;
     if (byId && originOf(urlOf(byId)) !== null && originOf(urlOf(byId)) === originOf(saved.url)) return byId;
     return list.find((t) => t && urlOf(t) === saved.url) || null;
   }

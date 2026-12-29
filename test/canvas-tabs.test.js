@@ -330,6 +330,21 @@ test("pickWorkingTab: same id + same origin, else the exact URL (ids are reused 
   assert.equal(T.pickWorkingTab({ saved: { id: 1 }, tabs }), null);
 });
 
+test("pickWorkingTab: saved in this browser session, the tab by id wherever it navigated; closed → none, never another tab (review #243)", () => {
+  const S = "sess-1";
+  const tabs = [web(1, "https://docs.github.com/en/pulls"), web(2, "https://mail.example/", { active: true }), web(3, "https://github.com/o/r")];
+  const saved = { id: 1, url: "https://github.com/o/r", session: S };
+  // the agent followed a link / an SSO redirect to another origin: still the same tab
+  assert.equal(T.pickWorkingTab({ saved, tabs, session: S }).id, 1);
+  // closed: none — not the other tab that happens to show the saved URL (no rebinding)
+  assert.equal(T.pickWorkingTab({ saved: { ...saved, id: 9 }, tabs, session: S }), null);
+  // an earlier session (browser restarted, ids reused): the origin / exact-URL check as before
+  assert.equal(T.pickWorkingTab({ saved, tabs, session: "sess-2" }).id, 3);
+  assert.equal(T.pickWorkingTab({ saved: { id: 1, url: "https://github.com/o/r" }, tabs, session: S }).id, 3);
+  // no token available here: the same cross-session check
+  assert.equal(T.pickWorkingTab({ saved, tabs }).id, 3);
+});
+
 test("planGroupSwitch (Q5): never collapses a group; expands the new one; activate step moves off another conversation's group", () => {
   const tabs = [
     web(1, "https://old.example/", { groupId: 10, active: true, lastAccessed: 50 }),
