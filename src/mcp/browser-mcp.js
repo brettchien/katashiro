@@ -36,11 +36,11 @@
    */
 
   /**
-   * What a tool body gets to work with. The active tab is resolved once, before dispatch,
-   * so no tool has to re-query it.
+   * What a tool body gets to work with. The target tab (the conversation's working tab, else the
+   * active tab; working-tab-decoupled §3.1) is resolved once, before dispatch, so no tool re-queries it.
    * @typedef {object} ToolContext
    * @property {object} chrome  injected chrome API (real in the extension, mocked in tests)
-   * @property {object} tab     the active tab (`{ id, windowId, ... }`)
+   * @property {object} tab     the target tab (`{ id, windowId, ... }`)
    */
 
   /**
@@ -206,7 +206,7 @@
   // #205: switch_tab to a tab outside the side panel's window.
   const SWITCH_OTHER_WINDOW =
     "that tab is in another window — your conversation works in its side panel's window (marked " +
-    "\"your window\" in tabs): page tools act on that window's active tab, so they could never reach " +
+    "\"your window\" in tabs): page tools act on your working tab in that window, so they could never reach " +
     "this one. Open its URL there with new_tab, or ask the user to move the tab into this window.";
 
   // Supported-scheme check. katashiro declares <all_urls> host permissions and leaves enforcement
@@ -867,7 +867,7 @@
   const TOOLS = {
     "katashiro.click": {
       description:
-        "Click an element in the active tab. Prefer `ref` from the most recent snapshot (pass its " +
+        "Click an element in your working tab. Prefer `ref` from the most recent snapshot (pass its " +
         "`snapshotId` too); `selector` is a fallback. Set `button: 'right'` to open the page's own " +
         "context menu, or `doubleClick: true` for a double-click (synthetic events — they fire page " +
         "handlers, not the browser's native menu). Returns the updated snapshot — this return is " +
@@ -1073,7 +1073,7 @@
 
     "katashiro.read_dom": {
       description:
-        "Return the raw HTML of an element (default: whole body) in the active tab. For perceiving " +
+        "Return the raw HTML of an element (default: whole body) in your working tab. For perceiving " +
         "the page or finding what to act on, use `snapshot` instead — far cheaper and it gives refs. " +
         "Use read_dom only when you need the literal markup of a specific element.",
       inputSchema: {
@@ -1119,7 +1119,7 @@
 
     "katashiro.type": {
       description:
-        "Type text into an element in the active tab. Prefer `ref` from the most recent snapshot; " +
+        "Type text into an element in your working tab. Prefer `ref` from the most recent snapshot; " +
         "`selector` is a fallback. Returns the updated snapshot — this return is current, do not call " +
         "`snapshot` again right after.",
       write: true,
@@ -1185,14 +1185,16 @@
 
     "katashiro.screenshot": {
       description:
-        "Capture a screenshot (image) of the active tab (a web page, or one of Katashiro's own canvas " +
-        "tabs or its canvas gallery tab — switch_tab to it to check how a canvas you wrote looks). EXPENSIVE and slow to reason over — use " +
+        "Capture a screenshot (image) of your working tab (a web page, or one of Katashiro's own canvas " +
+        "tabs or its canvas gallery tab — switch_tab to it to check how a canvas you wrote looks). Chrome captures only " +
+        "the tab in front, so if the user is viewing another tab this brings your working tab to the front and leaves it there. EXPENSIVE and slow to reason over — use " +
         "only when a text `snapshot` cannot answer: visual layout, images/charts/canvas. Never to " +
         "read text or to confirm an action succeeded (action tools already return the new snapshot). " +
         "Also returns an `imageId`: pass it to `paste_image` (paste into an editor, e.g. a Jira " +
         "description) or `upload_file` (`files: [{ imageId }]`) to put this screenshot into another " +
         "page — the image stays in the extension, you never handle its bytes.",
       ownCanvas: true,                   // may capture Katashiro's own canvas / gallery tab (see callBrowserTool)
+      front: true,                       // captureVisibleTab: a working tab not in front is activated first (§3.5)
       inputSchema: { type: "object", properties: {} },
       redact: redactDefault,
       /** @param {object} _args (none) */
@@ -1250,7 +1252,7 @@
 
     "katashiro.snapshot": {
       description:
-        "PRIMARY way to see the page: an accessibility-tree snapshot of the active tab as compact " +
+        "PRIMARY way to see the page: an accessibility-tree snapshot of your working tab as compact " +
         "text, with a stable `ref` on each interactive element. Prefer this over screenshot for " +
         "reading and for finding what to act on — it is far cheaper and gives refs. Returns a " +
         "snapshotId; pass a ref (and the snapshotId) to click/type. Screenshot only when a text " +
@@ -1272,7 +1274,7 @@
 
     "katashiro.wait_for": {
       description:
-        "Wait until a condition holds in the active tab's top frame, then return the fresh snapshot. " +
+        "Wait until a condition holds in your working tab's top frame, then return the fresh snapshot. " +
         "Give one of `selector` (element present) or `text` (text appears). Never sleeps a fixed time. " +
         "Use after an action that loads content before acting on it.",
       inputSchema: {
@@ -1287,28 +1289,28 @@
       /** @param {{ selector?: string, text?: string, timeout?: number }} args */
       async call(args, ctx) {
         if (!args.selector && !args.text) return errText("wait_for needs a selector or text");
-        const [{ result }] = await ctx.chrome.scripting.executeScript({
-          target: { tabId: ctx.tab.id },
-          func: async (sel, text, timeout) => {
-            const deadline = Date.now() + (timeout || 5000);
-            const hit = () => (sel ? !!document.querySelector(sel)
-                                   : (document.body && document.body.innerText.includes(text)));
-            while (Date.now() < deadline) {
-              if (hit()) return { ok: true };
-              await new Promise((r) => setTimeout(r, 100)); // poll in-page, not a fixed sleep
-            }
-            return { ok: false, error: "timed out waiting for " + (sel ? "selector " + sel : "text " + JSON.stringify(text)) };
-          },
-          args: [args.selector || null, args.text || null, args.timeout ?? null]
-        });
-        if (!result.ok) return errText(result.error);
+        // working-tab-decoupled §4: polled from the extension, one short check injected per tick —
+        // the working tab may be hidden, and a hidden page's own timers are throttled (≥ 1 s).
+        const sel = args.selector || null;
+        const text = args.text || null;
+        const deadline = Date.now() + (args.timeout || 5000);
+        for (;;) {
+          const [{ result }] = await ctx.chrome.scripting.executeScript({
+            target: { tabId: ctx.tab.id },
+            func: (s, t) => (s ? !!document.querySelector(s) : !!(document.body && document.body.innerText.includes(t))),
+            args: [sel, text]
+          });
+          if (result) break;
+          if (Date.now() >= deadline) return errText("timed out waiting for " + (sel ? "selector " + sel : "text " + JSON.stringify(text)));
+          await new Promise((r) => setTimeout(r, WAIT_FOR_TICK_MS));
+        }
         return okText(await snapshotAfter(ctx.chrome, ctx.tab.id));
       }
     },
 
     "katashiro.get_text": {
       description:
-        "Return the visible text (innerText) of an element (default: whole body) in the active tab. " +
+        "Return the visible text (innerText) of an element (default: whole body) in your working tab. " +
         "Cheaper than read_dom's raw HTML when you only need the text; to find elements to act on, " +
         "prefer snapshot. Read-only.",
       inputSchema: {
@@ -1333,7 +1335,7 @@
 
     "katashiro.scroll": {
       description:
-        "Scroll the active tab to reveal content (perception aid — works in read-only mode; may " +
+        "Scroll your working tab to reveal content (perception aid — works in read-only mode; may " +
         "trigger the page's lazy-loading). Give one of: `to` ('top'|'bottom'), `direction` " +
         "('up'|'down') with optional `amount` px (default one viewport), or a `ref`/`selector` to " +
         "bring that element into view. Returns the updated snapshot.",
@@ -1399,8 +1401,9 @@
         "List open browser tabs across every window: index, title, URL, which is active (*), and per " +
         "tab its window, pinned / audible / muted / discarded state, tab group and Split View (`split <id>`; " +
         "the two tabs of a split share the id, the lower index is the left pane). Optional filters: " +
-        "`windowId`, `url` substring. Read-only. katashiro's other tools act on the active tab of your " +
-        "side panel's window (tagged `your window`); the " +
+        "`windowId`, `url` substring. Read-only. katashiro's page tools already act on this conversation's working tab " +
+        "(named in the `[katashiro] working tab` line of the prompt, in your side panel's window, tagged `your window`), " +
+        "whichever tab the user has in front — you rarely need this list to act. The " +
         "`[index]` shown is a live enumeration order across all windows (not a stable tab id) and a " +
         "filtered list keeps it — pass it to `switch_tab`, `close_tab` or `tab_update`, or use " +
         "`new_tab` to open one.",
@@ -1501,7 +1504,11 @@
 
     "katashiro.switch_tab": {
       description:
-        "Switch to (activate) an already-open tab so subsequent tools act on it. Identify it by " +
+        "Make an already-open tab your working tab and bring it to the front. Page tools already act on " +
+        "your working tab (named in the `[katashiro] working tab` line) even when the user is viewing another " +
+        "tab, so do not switch unless the user asks or the page you need is in another tab. If the user means " +
+        "the tab they are viewing (the `user is viewing` line), ask them to type /tab — or switch to it when they " +
+        "clearly asked you to. Identify it by " +
         "`index` from a fresh `tabs` listing, by `url` (the first tab whose URL contains this " +
         "substring — more stable than an index, which shifts as tabs open and close), or with " +
         "`tab: \"working\"` for this conversation's working tab (the last tab you acted on here). Only a tab in " +
@@ -1554,7 +1561,7 @@
           if (pageOrigin(target.url)) return okText(`${sel}\n\n${await snapshotAfter(ctx.chrome, target.id)}`);
           return okText(sel);
         }
-        // #205: page tools act on the active tab of the side panel's window, so a tab in another
+        // #205: page tools act on the working tab in the side panel's window, so a tab in another
         // window could be brought to the front there but never acted on.
         if (Number.isInteger(ctx.windowId) && target.windowId !== ctx.windowId) {
           return errText(SWITCH_OTHER_WINDOW);
@@ -1607,7 +1614,7 @@
         } else if (typeof ctx.backgroundTab === "function") {
           return errText("your conversation is not on screen: name the tab to close by `index` or `url` (one of your group's tabs)");
         } else {
-          // No identifier: the active tab — same lookup the page-scoped tools use.
+          // No identifier: the active tab of the panel's window (session tools keep the tab in front).
           const active = await queryActiveTab(ctx.chrome, ctx.windowId);
           if (!active) return errText("no active browser tab to close");
           target = all.find((t) => t.id === active.id) || active;
@@ -2059,7 +2066,7 @@
     },
 
     "katashiro.history": {
-      description: "Go back or forward in the active tab's navigation history. Returns the updated snapshot.",
+      description: "Go back or forward in your working tab's navigation history. Returns the updated snapshot.",
       write: true,
       inputSchema: {
         type: "object",
@@ -2084,7 +2091,7 @@
 
     "katashiro.press_key": {
       description:
-        "Press a keyboard key (e.g. Enter, Escape, Tab, ArrowDown) in the active tab, targeting the " +
+        "Press a keyboard key (e.g. Enter, Escape, Tab, ArrowDown) in your working tab, targeting the " +
         "focused element or a `ref`/`selector`. Dispatches synthetic key events — this fires page key " +
         "handlers (Enter-to-submit, arrow nav, Escape) but not trusted native input; to insert text " +
         "use `type`. Returns the updated snapshot.",
@@ -2210,7 +2217,7 @@
     "katashiro.highlight": {
       description:
         "Point something out to the user: draw an outline (and optional short `label`) over an element " +
-        "in the active tab for a few seconds, e.g. 'this is the button I mean' or before a write so the " +
+        "in your working tab for a few seconds (the user sees it only when that tab is in front: if the prompt says they are viewing another tab, tell them to click the 🔗 line or switch), e.g. 'this is the button I mean' or before a write so the " +
         "user can see its target. Prefer `ref` from a snapshot; `selector` is a fallback. Pass " +
         "`clear: true` to remove all highlights. Read-only: the overlay lives in katashiro's own shadow " +
         "root, never touches the page's elements, ignores the pointer, and expires by itself.",
@@ -2344,7 +2351,7 @@
 
     "katashiro.get_selection": {
       description:
-        "Return the text the user has currently selected (highlighted) in the active tab — across " +
+        "Return the text the user has currently selected (highlighted) in your working tab — across " +
         "frames and inside text fields — plus the element it sits in. Use it when the user says 'this', " +
         "'the part I selected', 'explain / translate this'. Read-only. Empty when nothing is selected.",
       inputSchema: { type: "object", properties: {} },
@@ -2369,7 +2376,7 @@
 
     "katashiro.select_option": {
       description:
-        "Select an option in a <select> dropdown in the active tab. Match by `value` or visible " +
+        "Select an option in a <select> dropdown in your working tab. Match by `value` or visible " +
         "`label`. Prefer `ref` from a snapshot; `selector` is a fallback. Returns the updated snapshot.",
       write: true,
       inputSchema: {
@@ -2567,7 +2574,7 @@
 
     "katashiro.upload_file": {
       description:
-        "Attach file(s) to an <input type=file> in the active tab, with content you supply: each file " +
+        "Attach file(s) to an <input type=file> in your working tab, with content you supply: each file " +
         "is a `name` plus either `text` (UTF-8), `base64` (binary) or `imageId` (a screenshot taken " +
         "with `screenshot`; `name` optional), and an optional `mimeType`. Works " +
         "on file inputs a site hides behind a styled button. Fires input+change; does not submit. " +
@@ -2677,7 +2684,7 @@
 
     "katashiro.paste_image": {
       description:
-        "Paste a screenshot (an `imageId` from `screenshot`) into an element of the active tab, as if " +
+        "Paste a screenshot (an `imageId` from `screenshot`) into an element of your working tab, as if " +
         "the user pressed Cmd/Ctrl+V with that image on the clipboard — e.g. into a Jira / Confluence " +
         "description or comment editor, which then uploads it as an attachment. The editor must be " +
         "editable first: a Jira description in view mode is not — `click` it to open the editor. Target " +
@@ -2739,7 +2746,7 @@
 
     "katashiro.reload": {
       description:
-        "Reload the active tab. Set `bypassCache` for a hard reload that ignores the HTTP cache. " +
+        "Reload your working tab. Set `bypassCache` for a hard reload that ignores the HTTP cache. " +
         "Returns the updated snapshot.",
       write: true,
       inputSchema: {
@@ -2757,7 +2764,7 @@
 
     "katashiro.inject_css": {
       description:
-        "Apply a CSS stylesheet to the active tab (all frames) — e.g. outline or glow the elements you " +
+        "Apply a CSS stylesheet to your working tab (all frames) — e.g. outline or glow the elements you " +
         "are pointing the user at, enlarge text, make a layout readable. Emphasise; never hide or fake " +
         "page content, and clear it when done. Use `!important` to win over the site's rules. Pass `clear: true` " +
         "to remove every stylesheet katashiro injected in this tab. Visual only and temporary: it " +
@@ -3840,14 +3847,14 @@
     )
   );
 
-  // The currently active tab of the panel's window (the shikigami acts here).
+  // The currently active tab of the panel's window (page tools without a host target act here).
   async function activeTab(chrome, windowId) {
     const tab = await queryActiveTab(chrome, windowId);
     if (!tab) throw new Error("no active browser tab");
     return tab;
   }
 
-  // Execute a tool in the active tab via chrome.scripting/tabs. Returns an MCP
+  // Execute a tool in the target tab via chrome.scripting/tabs. Returns an MCP
   // CallToolResult ({ content, isError? }). DOM actions run injected in the page context.
   // `deps.chrome` is the injected chrome API (real in the extension, mocked in tests).
   // `deps.actMode` is the user's write consent, read fresh per call so a toggle takes effect
@@ -3917,6 +3924,12 @@
     return out;
   }
 
+  // working-tab-decoupled §3.5: after activating the working tab for a screenshot, a moment for
+  // Chrome to paint it before captureVisibleTab.
+  const FRONT_SETTLE_MS = 150;
+  // §4: wait_for's tick, timed by the extension (the page's own timers may be throttled).
+  const WAIT_FOR_TICK_MS = 100;
+
   // Multi-conversation P2 §5 (Q8): a conversation NOT on screen acts only on tabs of its own tab
   // group, never on the tab the user is on, and brings nothing to the front.
   // - Page tools run on its working tab (the host resolves and checks it: deps.backgroundTab), not
@@ -3978,13 +3991,24 @@
     // "no active browser tab" diagnosis ahead of any per-tool failure. A conversation not on screen
     // (P2 Q8) works on its own working tab instead, which the host checks: in its group, not the
     // tab the user is on, and no write while the user is on one of its group's tabs.
+    // The conversation on screen (working-tab-decoupled §3.1) acts on its working tab by id, without
+    // activating it; the host (deps.pageTarget) falls back to the active tab of the panel's window,
+    // which then becomes the working tab. Without a host target: the active tab, as before.
     let tab;
+    let fallback = false;
+    let targeted = false;                                // resolved by deps.pageTarget (may not be in front)
     if (typeof deps.backgroundTab === "function") {
       // Second line behind refuse (review #144): nothing that captures the screen runs from the background.
       if (tool.ownCanvas || BACKGROUND_PAGE_REFUSED.has(name)) return errText(BACKGROUND_REFUSAL);
       const r = await deps.backgroundTab({ write: !!tool.write });
       if (!r || r.error) return errText((r && r.error) || "no tab of your own to act on");
       tab = r.tab;
+    } else if (typeof deps.pageTarget === "function") {
+      const r = await deps.pageTarget({ ownCanvas: !!tool.ownCanvas });
+      if (!r || !r.tab) throw new Error("no active browser tab");
+      tab = r.tab;
+      fallback = !!r.fallback;
+      targeted = true;
     } else {
       tab = await activeTab(chrome, deps.windowId);
     }
@@ -3998,11 +4022,23 @@
       const ownCanvas = isOwnCanvasTab(chrome, tab);
       if (!(tool.ownCanvas && ownCanvas)) return errText(ownCanvas ? OWN_CANVAS_PAGE_TOOL : ORIGIN_UNSUPPORTED);
     }
+    // working-tab-decoupled §3.5: captureVisibleTab sees only the tab in front, so a tool marked
+    // `front` (screenshot) activates a working tab that is not, and leaves it there (Q-C2).
+    let front = false;
+    if (tool.front && targeted && !tab.active) {
+      await chrome.tabs.update(tab.id, { active: true });
+      await new Promise((r) => setTimeout(r, FRONT_SETTLE_MS));
+      tab = { ...tab, active: true };
+      front = true;
+    }
     // Thread the Jev evaluator + token into ctx so semantic tools (e.g. click_text) can ground.
     const ctx = { chrome, tab, jev: resolveJev(deps), jevToken: deps.jevToken, screenshot: normalizeScreenshotConfig(deps.screenshot), reencodeImage: deps.reencodeImage, images: deps.images || looseImages };
     const result = await tool.call(args, ctx);
-    // Multi-conversation P1b §4.3: the tab a page tool acted on is the calling conversation's working tab.
-    if (typeof deps.onTabUsed === "function") { try { deps.onTabUsed(tab.id); } catch (_) { /* host bookkeeping only */ } }
+    // Multi-conversation P1b §4.3: the tab a page tool acted on is the calling conversation's working
+    // tab. `fallback` / `front` (working-tab-decoupled §3.4, §3.5): the host shows a 🔗 line.
+    if (typeof deps.onTabUsed === "function") {
+      try { if (fallback || front) deps.onTabUsed(tab.id, { fallback, front }); else deps.onTabUsed(tab.id); } catch (_) { /* host bookkeeping only */ }
+    }
     return withTabContext(result, tab);
   }
 
