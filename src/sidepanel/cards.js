@@ -313,6 +313,7 @@ function confirmReset(c, st) {
         if (CommandCore.parseResetReply(text)) {
           closePendingAsks(c, "restart", st.convId);
           clearContextUsage(st.convId);
+          forgetTabContext(st.convId);                   // the new session never saw the [katashiro] working tab block
         }
         appendSystemMessage(CommandCore.resetMessage(text), conv);
         if (droppedAnswers) appendSystemMessage(CommandCore.TEXT.askAnswersDropped(droppedAnswers), conv);

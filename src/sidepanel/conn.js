@@ -620,6 +620,7 @@ class Conn {
         st.acpSessionId = null;
         closePendingAsks(this, "restart", st.convId);
         clearContextUsage(st.convId);
+        forgetTabContext(st.convId);                     // the fresh session never saw the [katashiro] working tab block
         st.opening = null;
         return this.openSession(st);
       }
