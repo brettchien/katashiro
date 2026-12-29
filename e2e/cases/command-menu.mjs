@@ -90,7 +90,7 @@ export default [
 
       await chord(panel, "/");
       s = await state(panel);
-      t.check(s.menu && s.items.join() === "cancel,reset,compact,model" && s.selected === "cancel", "Ctrl+/ while replying: Cancel first and pre-selected", s);
+      t.check(s.menu && s.items.join() === "cancel,reset,compact,model,tab" && s.selected === "cancel", "Ctrl+/ while replying: Cancel first and pre-selected", s);
       await panel.keyboard.press("Escape");
       s = await state(panel);
       t.check(!s.menu && gw.openPrompts(sid).length === 1, "Esc closes the menu, the reply goes on", s);
@@ -125,7 +125,7 @@ export default [
       await focusInput(panel);
       await panel.keyboard.type("/");
       let s = await state(panel);
-      t.check(s.menu && s.items.join() === "reset,compact,model,cancel" && s.selected === "reset", "/ opens the menu (idle: Reset, Compact, Switch model, Cancel)", s);
+      t.check(s.menu && s.items.join() === "reset,compact,model,tab,cancel" && s.selected === "reset", "/ opens the menu (idle: Reset, Compact, Switch model, Switch tab, Cancel)", s);
       await panel.keyboard.type("r");
       s = await state(panel);
       t.check(s.menu && s.items.join() === "reset" && s.selected === "reset" && s.input === "/r", "/r → only Reset session, pre-selected; letters filter, not run", s);
@@ -164,7 +164,7 @@ export default [
       // ⚡ → r: the confirm card, nothing sent yet.
       await panel.click("#cmd-btn");
       let s = await state(panel);
-      t.check(s.menu && s.items.join() === "reset,compact,model,cancel", "⚡ opens the menu", s);
+      t.check(s.menu && s.items.join() === "reset,compact,model,tab,cancel", "⚡ opens the menu", s);
       await panel.keyboard.press("r");
       await h.until(panel, () => !!document.querySelector(".conv-messages:not([hidden]) .command-card.pending"), "the reset card");
       const c = await card(panel);
