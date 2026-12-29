@@ -1,7 +1,7 @@
 // command-core.js — the pure half of the side panel's ⚡ command menu (Cancel / Reset session /
 // Compact context / Switch model / Switch tab) and of typed commands (`/cancel`, `/reset`,
-// `/compact [what to keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR docs/adr/loop.md, and
-// `/tab [words]`, ADR docs/adr/working-tab-decoupled.md §3.3).
+// `/compact [what to keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR
+// docs/adr/loop.md, and `/tab [words]`, ADR docs/adr/working-tab-decoupled.md §3.3).
 //
 // Why raw commands: the OpenAB gateway answers a slash command itself only when the prompt text is
 // exactly the command (openab-core gateway.rs: `prompt.trim() == "/reset"`, handle_config_command).
