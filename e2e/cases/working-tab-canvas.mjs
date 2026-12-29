@@ -1,6 +1,7 @@
-// #141 (ADR multi-conversation §4.3, Q6): a canvas the agent puts in front with canvas_highlight /
-// canvas_goto becomes the conversation's working tab, and the user's next send brings it forward —
-// with the real canvas tab answering the side panel over runtime messaging.
+// #141 (ADR multi-conversation §4.3): a canvas the agent puts in front with canvas_highlight /
+// canvas_goto becomes the conversation's working tab — with the real canvas tab answering the side
+// panel over runtime messaging. working-tab-decoupled §3.2 / §3.4 (Q6 removed): the user's next send
+// does not bring it forward; the prompt names it, and the tab the user is viewing.
 import * as h from "../helpers.mjs";
 import { FakeGateway } from "../fake-gateway.mjs";
 
@@ -24,7 +25,7 @@ async function openCanvas(ctx, sid, args) {
 
 export default [
   {
-    name: "canvas_highlight / canvas_goto make the canvas the working tab; the next send brings it forward",
+    name: "canvas_highlight / canvas_goto make the canvas the working tab; the next send names it and pulls nothing forward",
     async run(ctx, t) {
       const { gw, panel } = ctx;
       const sid = await h.namedConversation(ctx, panel, "Alpha", { fresh: false });
@@ -43,14 +44,17 @@ export default [
       t.check((await h.activeTab(ctx)).id === tab.id, "…and brought it to the front", (await h.activeTab(ctx)).url);
       gw.endTurn(sid);
       await h.idle(panel);
-      // The user goes back to their own tab and sends: Q6 brings the canvas forward.
+      // The user goes back to their own tab and sends: the user stays there; the prompt says where
+      // the agent acts and what the user is viewing.
       await toControlTab(ctx);
-      t.check((await h.activeTab(ctx)).id !== tab.id, "the user is on their own tab");
+      const own = await h.activeTab(ctx);
+      t.check(own.id !== tab.id, "the user is on their own tab");
       since = gw.prompts.length;
       await h.send(panel, "and now a deck");
-      await gw.waitPrompt((p) => p.sessionId === sid, { since });
-      await h.until(null, async () => (await h.activeTab(ctx)).id === tab.id, "Q6: the send brings the canvas forward");
-      t.ok("Q6: the user's send brings the highlighted canvas forward");
+      let p = await gw.waitPrompt((x) => x.sessionId === sid, { since });
+      t.check((await h.activeTab(ctx)).id === own.id, "§3.2: the send leaves the user on their own tab", (await h.activeTab(ctx)).url);
+      t.check(p.text.includes("[katashiro] working tab: ") && p.text.includes(`canvas.html?id=${notes}`) && p.text.includes("[katashiro] user is viewing: "),
+        "§3.4: the prompt names the highlighted canvas as the working tab, and the tab the user views", p.text.slice(0, 400));
 
       // canvas_goto on a slides canvas: same.
       const deck = await openCanvas(ctx, sid, { title: "Deck", kind: "slides", content: "# One\n\n---\n\n# Two\n\n---\n\n# Three" });
@@ -65,9 +69,9 @@ export default [
       await toControlTab(ctx);
       since = gw.prompts.length;
       await h.send(panel, "next please");
-      await gw.waitPrompt((p) => p.sessionId === sid, { since });
-      await h.until(null, async () => (await h.activeTab(ctx)).id === deckTab.id, "Q6: the send brings the deck forward");
-      t.ok("Q6: the user's send brings the deck forward, not the earlier canvas");
+      p = await gw.waitPrompt((x) => x.sessionId === sid, { since });
+      t.check((await h.activeTab(ctx)).id !== deckTab.id, "§3.2: the deck is not pulled forward", (await h.activeTab(ctx)).url);
+      t.check(p.text.includes(`canvas.html?id=${deck}`) && !p.text.includes(`canvas.html?id=${notes}`), "§3.4: the prompt names the deck, not the earlier canvas", p.text.slice(0, 400));
       tab = await canvasTabOf(ctx, notes);
       t.check(tab && tab.groupId > 0 && tab.groupId === (await canvasTabOf(ctx, deck)).groupId, "both canvases are in the conversation's group", [tab && tab.groupId, deckTab.groupId]);
       gw.endTurn(sid);

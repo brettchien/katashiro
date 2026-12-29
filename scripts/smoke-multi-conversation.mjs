@@ -27,9 +27,10 @@
 //   - the gallery's 對話 section lists the archived conversation with its title;
 //   - P1b (ADR §4), on a small model of tabs and groups: new_tab joins the conversation's group
 //     (titled after it) and becomes the working tab; set_title (sanitised; never over a user name);
-//     Q4 b order (a card asked after a queued message stays open); Q6 (send brings the working tab
-//     forward; a canvas the agent highlights, or a canvas the user pushes from, becomes the working
-//     tab, a canvas opened in the background does not); Q5 (no group collapses on a switch; the user is moved off the left conversation's group; a
+//     Q4 b order (a card asked after a queued message stays open); working-tab-decoupled (a send
+//     pulls nothing forward and names the working tab + the tab the user views; a canvas the agent
+//     highlights, or a canvas the user pushes from, becomes the working tab, a canvas opened in the
+//     background does not); Q5 (no group collapses on a switch; the user is moved off the left conversation's group; a
 //     group collapsed by hand is expanded when its conversation comes back on screen); Q12
 //     (❓ + notification, whose click switches back); per-conversation drafts; archive closes the
 //     group's tabs but keeps a canvas tab that does not confirm it is clean; push refusals say
@@ -497,12 +498,18 @@ try {
   await sleep(300);
   await turnIdle();
 
-  // Q6: the user is on a tab of their own; pressing send brings the working tab forward.
+  // working-tab-decoupled §3.2 / §3.4 (Q6 removed): the user is on a tab of their own; a send leaves
+  // them there, and the prompt names the working tab and the tab the user is viewing.
   const userTab = await q.evaluate(() => window.__userTab("https://user.example/"));
   model = await tm();
   check(!model.tabs.find((t) => t.id === userTab.id).groupId || model.tabs.find((t) => t.id === userTab.id).groupId === -1, "a tab the user opened is never grouped", null);
   await send(q, "now look");
-  await until(q, (id) => window.__tm().tabs.find((t) => t.id === id).active, "Q6: the working tab is activated at the send", agentTab.id);
+  await until(q, () => window.__acp.log.some((m) => m.method === "session/prompt" && m.params.prompt[0].text.includes("now look")), "the prompt of the send");
+  model = await tm();
+  check(model.tabs.find((t) => t.id === userTab.id).active && !model.tabs.find((t) => t.id === agentTab.id).active, "§3.2: the send pulls nothing forward", null);
+  const nowLook = (await acpLog(q)).filter((m) => m.method === "session/prompt").pop().params.prompt[0].text;
+  check(/\[katashiro\] working tab: .* https:\/\/agent\.example\/a\n\[katashiro\] user is viewing: .* https:\/\/user\.example\//.test(nowLook),
+    "§3.4: the prompt names the working tab and the tab the user views", nowLook.slice(0, 300));
   await turnIdle();
 
   // §4.3 (fix 2026-10-13): a canvas the agent puts in front becomes the working tab, so the next send
@@ -525,7 +532,11 @@ try {
   await turnIdle();
   await q.evaluate((id) => window.chrome.tabs.update(id, { active: true }), agentTab.id);   // the user looks back at the page
   await send(q, "and now?");
-  await until(q, (id) => window.__tm().tabs.find((t) => t.id === id).active, "§4.3: the send brings the canvas forward, not the old page", deckTab && deckTab.id);
+  await until(q, () => window.__acp.log.some((m) => m.method === "session/prompt" && m.params.prompt[0].text.includes("and now?")), "the prompt of and now?");
+  const andNow = (await acpLog(q)).filter((m) => m.method === "session/prompt").pop().params.prompt[0].text;
+  check(/\[katashiro\] working tab: .*canvas\.html/.test(andNow) && /\[katashiro\] user is viewing: .* https:\/\/agent\.example\/a/.test(andNow),
+    "§4.3 + working-tab-decoupled §3.4: the prompt names the canvas as the working tab, not the page the user views", andNow.slice(0, 300));
+  check(!(await tm()).tabs.find((t) => t.id === (deckTab && deckTab.id)).active, "…and does not bring it forward", null);
   await turnIdle();
   // A push from a canvas tab (the stub's sender is tab 99) makes that tab the working tab.
   await q.evaluate((u) => { const m = window.__tm(); m.tabs.push({ id: 99, windowId: 5, url: u, active: false, groupId: -1, splitViewId: -1, pinned: false, index: 98, lastAccessed: 1 }); window.__tmSave(m); }, `${origin}/canvas.html?id=${deckId}`);
