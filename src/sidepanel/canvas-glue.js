@@ -607,9 +607,10 @@ async function backgroundTabFor(convId, { tabId = null, write = false } = {}) {
 // working-tab-decoupled §3.2: page tools act on the working tab by id, so nothing is pulled forward.
 
 // --- /tab (working-tab-decoupled §3.3): the user picks the working tab --------------------------
-// `/tab` = the active tab of the panel's window; `/tab <words>` = a pick menu (the ⚡ menu's UI) of
-// this window's matching tabs. No agent turn; works while a reply runs (the next tool call uses it).
-// A tab in another open conversation's group, or one the agent cannot act on, is refused with why.
+// A picker (the ⚡ menu's UI, cards.js openTabPicker) of the panel window's tabs, the active one first:
+// opened by "/tab " (live filter as the user types), /tab [words] + Enter, or ⚡ → Switch tab. No agent
+// turn; works while a reply runs (the next tool call uses it). A tab in another open conversation's
+// group, or one the agent cannot act on, is left out (and refused with why if picked anyway).
 // { [groupId]: title } of the other open conversations' groups (Q8: their tabs are theirs).
 async function otherGroupOwners(convId) {
   const owners = {};
@@ -621,28 +622,28 @@ async function otherGroupOwners(convId) {
   return owners;
 }
 
-async function tabCommandPlan(convId, arg) {
-  if (typeof panelWindowId !== "number") return { refuse: CommandCore.TAB_TEXT.noActive };
+// What the picker filters (CommandCore.tabPickerItems), looked up once when it opens: the panel
+// window's tabs, the other conversations' groups, and this conversation's working tab (marked 🔗).
+async function tabPickerContext(convId) {
   let tabs = [];
-  try { tabs = await chrome.tabs.query({ windowId: panelWindowId }); } catch (_) { /* none */ }
-  return CommandCore.planTabCommand({ arg, tabs, canvasBase: canvasBase(), groupOwners: await otherGroupOwners(convId) });
+  if (typeof panelWindowId === "number") {
+    try { tabs = await chrome.tabs.query({ windowId: panelWindowId }); } catch (_) { /* none */ }
+  }
+  const [groupOwners, working] = await Promise.all([otherGroupOwners(convId), resolveWorkingTab(convId).catch(() => null)]);
+  return { tabs, canvasBase: canvasBase(), groupOwners, workingTabId: working ? working.id : null };
 }
 
-// Typed /tab [words] for the conversation on screen. → true (the composer text is consumed).
+// /tab [words] + Enter, or ⚡ → Switch tab, for the conversation on screen: the picker, filtered by
+// the words; nothing to pick → a system line with why. → true (the composer text is consumed).
 function runTabCommand(arg) {
   const cid = conversationId;
   if (!currentConv || !cid) { showComposerHint(CommandCore.TAB_TEXT.noConversation); return false; }
   clearComposerHint();
-  tabCommandPlan(cid, arg).then((plan) => {
-    if (conversationId !== cid) return;                  // switched meanwhile: the user moved on
-    if (plan.refuse) { appendSystemMessage(plan.refuse); return; }
-    if (plan.pick) { setWorkingTabByUser(cid, plan.pick.id); return; }
-    openTabPickMenu(cid, plan.menu);
-  }).catch((e) => console.warn("katashiro: /tab failed:", e));
+  openTabPicker(cid, { query: String(arg || ""), refuseIfEmpty: true }).catch((e) => console.warn("katashiro: /tab failed:", e));
   return true;
 }
 
-// The pick menu's choice, or /tab itself: checked again (the tab may have closed or moved into
+// The picker's choice: checked again (the tab may have closed or moved into
 // another conversation's group meanwhile), then made the working tab, with its 🔗 line.
 async function setWorkingTabByUser(convId, tabId) {
   const tab = await getTab(tabId);

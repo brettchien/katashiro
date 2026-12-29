@@ -9,15 +9,16 @@ const F = require("./fixtures/openab-slash-replies.json");
 
 const ids = (items) => items.map((c) => c.id);
 
-test("the menu has exactly Cancel / Reset session / Compact context / Switch model, with c / r / k / m", () => {
-  assert.deepEqual(C.COMMANDS.map((c) => [c.label, c.key]), [["Cancel", "c"], ["Reset session", "r"], ["Compact context", "k"], ["Switch model", "m"]]);
+test("the menu has exactly Cancel / Reset session / Compact context / Switch model / Switch tab, with c / r / k / m / t", () => {
+  assert.deepEqual(C.COMMANDS.map((c) => [c.label, c.key]), [["Cancel", "c"], ["Reset session", "r"], ["Compact context", "k"], ["Switch model", "m"], ["Switch tab", "t"]]);
+  assert.equal(new Set(C.COMMANDS.map((c) => c.key)).size, C.COMMANDS.length, "no two entries share a key");
   for (const c of C.COMMANDS) assert.ok(c.desc && !c.desc.includes("\n"), `${c.id} has a one-line description`);
   assert.ok(!C.COMMANDS.some((c) => /help/i.test(c.label)), "no Help entry");
 });
 
 test("menuItems: Cancel first while replying, last when idle; a typed prefix filters", () => {
-  assert.deepEqual(ids(C.menuItems({ replying: true })), ["cancel", "reset", "compact", "model"]);
-  assert.deepEqual(ids(C.menuItems({ replying: false })), ["reset", "compact", "model", "cancel"]);
+  assert.deepEqual(ids(C.menuItems({ replying: true })), ["cancel", "reset", "compact", "model", "tab"]);
+  assert.deepEqual(ids(C.menuItems({ replying: false })), ["reset", "compact", "model", "tab", "cancel"]);
   assert.deepEqual(ids(C.menuItems({ query: "r" })), ["reset"]);
   assert.deepEqual(ids(C.menuItems({ query: "R" })), ["reset"]);
   assert.deepEqual(ids(C.menuItems({ query: "m" })), ["model"]);
@@ -25,7 +26,10 @@ test("menuItems: Cancel first while replying, last when idle; a typed prefix fil
   assert.deepEqual(ids(C.menuItems({ query: "c", replying: true })), ["cancel", "compact"]);
   assert.deepEqual(ids(C.menuItems({ query: "co" })), ["compact"]);
   assert.deepEqual(ids(C.menuItems({ query: "help" })), []);
-  assert.deepEqual(ids(C.menuItems({ query: "" })), ["reset", "compact", "model", "cancel"]);
+  assert.deepEqual(ids(C.menuItems({ query: "" })), ["reset", "compact", "model", "tab", "cancel"]);
+  assert.deepEqual(ids(C.menuItems({ query: "t" })), ["tab"]);
+  assert.deepEqual(ids(C.menuItems({ query: "tabs" })), ["tab"]);
+  assert.deepEqual(ids(C.menuItems({ query: "s" })), ["model"], "'switch' stays Switch model's word");
 });
 
 test("menuQuery: only '/' plus letters keeps the typed menu open", () => {
@@ -52,6 +56,14 @@ test("menuKey: arrows move, Enter/Tab run, Esc closes; c/r/m run only when opene
   assert.deepEqual(C.menuKey({ key: "R", via: "button" }), { type: "run", id: "reset" });
   assert.deepEqual(C.menuKey({ key: "m", via: "button" }), { type: "run", id: "model" });
   assert.deepEqual(C.menuKey({ key: "k", via: "button" }), { type: "run", id: "compact" });
+  assert.deepEqual(C.menuKey({ key: "t", via: "button" }), { type: "run", id: "tab" });
+  assert.deepEqual(C.menuKey({ key: "t", via: "typed" }), { type: "pass" });
+  // the /tab picker: 1–9 pick by its items' keys; arrows / Enter / Esc as in the menu
+  const picks = [{ id: "tab:7", key: "1" }, { id: "tab:3", key: "2" }];
+  assert.deepEqual(C.menuKey({ key: "2", via: "pick", items: picks }), { type: "run", id: "tab:3" });
+  assert.deepEqual(C.menuKey({ key: "3", via: "pick", items: picks }), { type: "pass" });
+  assert.deepEqual(C.menuKey({ key: "ArrowUp", via: "pick", items: picks }), { type: "move", delta: -1 });
+  assert.deepEqual(C.menuKey({ key: "2", via: "typed", items: picks }), { type: "pass" }, "typed filter words: digits are text");
   assert.deepEqual(C.menuKey({ key: "x", via: "button" }), { type: "pass" });
   assert.deepEqual(C.menuKey({ key: "r", via: "button", ctrlKey: true }), { type: "pass" });
   // a letter whose entry is filtered out does nothing
@@ -336,33 +348,55 @@ test("tabRefusal: http(s) and our canvas tab may be the working tab; the rest sa
   for (const t of Object.values(C.TAB_TEXT)) if (typeof t === "string") assert.doesNotMatch(t, /[这们个设为]/, "Traditional, not Simplified");
 });
 
-test("planTabCommand: /tab picks the active tab; /tab <words> lists matching tabs that may be picked", () => {
+test("tabPickerQuery: '/tab ' (with the space) opens the picker; the words after it filter", () => {
+  assert.equal(C.tabPickerQuery("/tab "), "");
+  assert.equal(C.tabPickerQuery("/tab jira"), "jira");
+  assert.equal(C.tabPickerQuery("/tab  jira  sprint "), "jira  sprint");
+  assert.equal(C.tabPickerQuery("/TAB doc"), "doc");
+  assert.equal(C.tabPickerQuery("/tab\nx"), "x");
+  assert.equal(C.tabPickerQuery("/tab"), null, "no space yet: the ⚡ menu (Switch tab) shows instead");
+  assert.equal(C.tabPickerQuery("/tabs x"), null);
+  assert.equal(C.tabPickerQuery(" /tab x"), null, "a leading space makes it a message");
+  assert.equal(C.tabPickerQuery("hello /tab x"), null);
+  assert.equal(C.tabPickerQuery(null), null);
+});
+
+test("tabPickerItems: pickable tabs, the active one first; words filter; refused tabs left out with a reason when none is left", () => {
   const tabs = [
-    wtab({ id: 1, index: 0, title: "Inbox", url: "https://mail.example/inbox", active: true }),
+    wtab({ id: 1, index: 0, title: "Inbox", url: "https://mail.example/inbox" }),
     wtab({ id: 2, index: 1, title: "JIRA board — Sprint 9", url: "https://jira.example/board?token=x" }),
     wtab({ id: 3, index: 2, title: "Jira settings", url: "chrome://settings/" }),
     wtab({ id: 4, index: 3, title: "Jira (A's)", url: "https://jira.example/a", groupId: 30 }),
     wtab({ id: 5, index: 4, title: "Deck", url: `${CV}?id=cv_000000000001` }),
+    wtab({ id: 6, index: 5, title: "Wiki", url: "https://wiki.example/", active: true }),
   ];
   const owners = { 30: "研究 A" };
-  assert.deepEqual(C.planTabCommand({ arg: "", tabs, canvasBase: CV, groupOwners: owners }), { pick: tabs[0] });
-  assert.deepEqual(C.planTabCommand({ arg: "", tabs: [tabs[2]].map((t) => ({ ...t, active: true })), canvasBase: CV }), { refuse: C.TAB_TEXT.chromePage });
-  assert.deepEqual(C.planTabCommand({ arg: "", tabs: [], canvasBase: CV }), { refuse: C.TAB_TEXT.noActive });
-  const m = C.planTabCommand({ arg: "jira", tabs, canvasBase: CV, groupOwners: owners });
-  assert.deepEqual(m.menu.map((i) => [i.id, i.tabId, i.key]), [["tab:2", 2, "1"]]);
-  assert.equal(m.menu[0].label, "JIRA board — Sprint 9");
-  assert.equal(m.menu[0].desc, "jira.example/board");       // no query in the menu
-  assert.deepEqual(C.planTabCommand({ arg: "deck", tabs, canvasBase: CV }).menu.map((i) => i.desc), ["Katashiro 畫布"]);
+  const all = C.tabPickerItems({ tabs, canvasBase: CV, groupOwners: owners });
+  assert.equal(all.empty, null);
+  assert.deepEqual(all.items.map((i) => [i.id, i.tabId, i.key]), [["tab:6", 6, "1"], ["tab:1", 1, "2"], ["tab:2", 2, "3"], ["tab:5", 5, "4"]], "active first, then tab order; chrome:// and A's tab left out");
+  const m = C.tabPickerItems({ tabs, query: "jira", canvasBase: CV, groupOwners: owners });
+  assert.deepEqual(m.items.map((i) => i.tabId), [2]);
+  assert.equal(m.items[0].label, "JIRA board — Sprint 9");
+  assert.equal(m.items[0].desc, "jira.example/board");       // no query in the line
+  assert.deepEqual(C.tabPickerItems({ tabs, query: "deck", canvasBase: CV }).items.map((i) => i.desc), ["Katashiro 畫布"]);
   // every word must match, title or URL
-  assert.deepEqual(C.planTabCommand({ arg: "jira sprint", tabs, canvasBase: CV }).menu.map((i) => i.tabId), [2]);
-  assert.deepEqual(C.planTabCommand({ arg: "nothing", tabs, canvasBase: CV }), { refuse: C.TAB_TEXT.noMatch("nothing") });
-  // all matches refused: the first one's reason
-  assert.deepEqual(C.planTabCommand({ arg: "settings", tabs, canvasBase: CV }), { refuse: C.TAB_TEXT.chromePage });
-  assert.deepEqual(C.planTabCommand({ arg: "(A's)", tabs, canvasBase: CV, groupOwners: owners }), { refuse: C.TAB_TEXT.otherConversation("研究 A") });
-  // at most 9, keyed 1–9, in tab order
+  assert.deepEqual(C.tabPickerItems({ tabs, query: "jira sprint", canvasBase: CV }).items.map((i) => i.tabId), [2]);
+  // the working tab is marked
+  assert.deepEqual(C.tabPickerItems({ tabs, canvasBase: CV, groupOwners: owners, workingTabId: 2 }).items.map((i) => i.desc),
+    ["wiki.example/", "mail.example/inbox", "🔗 working tab · jira.example/board", "Katashiro 畫布"]);
+  // nothing left: why
+  assert.deepEqual(C.tabPickerItems({ tabs, query: "nothing", canvasBase: CV }), { items: [], empty: C.TAB_TEXT.noMatch("nothing") });
+  assert.deepEqual(C.tabPickerItems({ tabs, query: "settings", canvasBase: CV }), { items: [], empty: C.TAB_TEXT.chromePage });
+  assert.deepEqual(C.tabPickerItems({ tabs, query: "(A's)", canvasBase: CV, groupOwners: owners }), { items: [], empty: C.TAB_TEXT.otherConversation("研究 A") });
+  assert.deepEqual(C.tabPickerItems({ tabs: [], canvasBase: CV }), { items: [], empty: C.TAB_TEXT.noTabs });
+  // only refused tabs, no words: the active one's reason
+  const blankActive = [wtab({ id: 8, index: 0, url: "chrome://settings/" }), wtab({ id: 9, index: 1, url: "chrome://newtab/", active: true })];
+  assert.deepEqual(C.tabPickerItems({ tabs: blankActive, canvasBase: CV }), { items: [], empty: C.TAB_TEXT.blank });
+  // no cap (the menu scrolls); keys 1–9 on the first nine only, in tab order
   const many = Array.from({ length: 12 }, (_, i) => wtab({ id: 100 + i, index: 11 - i, title: `Doc ${i}`, url: `https://d.example/${i}` }));
-  const big = C.planTabCommand({ arg: "doc", tabs: many, canvasBase: CV }).menu;
-  assert.equal(big.length, C.TAB_MENU_MAX);
-  assert.deepEqual(big.map((i) => i.key), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  const big = C.tabPickerItems({ tabs: many, query: "doc", canvasBase: CV }).items;
+  assert.equal(big.length, 12);
+  assert.deepEqual(big.map((i) => i.key), ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "", ""]);
   assert.equal(big[0].tabId, 111);                          // index 0
+  assert.equal(C.TAB_MENU_KEYS, 9);
 });

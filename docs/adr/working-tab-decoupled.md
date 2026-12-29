@@ -68,7 +68,7 @@ Sending no longer activates the working tab. `switchToWorkingTab` is no longer c
 
 | Act | Who | Result |
 |---|---|---|
-| `/tab` | user | the active tab of the panel's window (an http(s) page or our canvas tab) |
+| `/tab` | user | the active tab of the panel's window (an http(s) page or our canvas tab); since the follow-up below, picked from the picker, where it is pre-selected |
 | `/tab <words>` | user | a pick menu of the panel window's tabs whose title or URL matches; Enter picks |
 | 💬 Ask agent on a page / canvas push | user | that tab (as today, page-send-to-agent §2.4, multi-conversation §4.3) |
 | `new_tab` / `switch_tab` | agent | that tab (as today) |
@@ -78,6 +78,18 @@ Sending no longer activates the working tab. `switchToWorkingTab` is no longer c
 new target applies from the next tool call. A tab in **another open conversation's group** is refused
 ("that tab belongs to conversation X"), as Q8 would refuse it there. `chrome://`, blank and
 other-extension tabs are refused with the reason.
+
+**2026-12-29 follow-up** (Brett: "integrate /tab with the reset/compact/cancel menu … arrow keys to
+select and Enter to select"): `/tab` became a **picker** in the ⚡ menu's UI. The ⚡ menu gains
+**Switch tab** (key `t`, words `tab` / `tabs`), which opens it. Typing `/tab ` (the space) opens it
+before Enter, and the words after it filter live (`tabMatches`). `/tab` + Enter opens it too, with the
+active tab first and pre-selected, so Enter Enter keeps the old direct pick (it no longer picks without
+showing the list). It lists every pickable tab of the panel's window (no 9 cap, it scrolls; 1–9 on the
+first nine, digits being filter text once words are typed), marks the current working tab 🔗, and
+leaves refused tabs out, saying why when none is left. ↑/↓ wrap, Enter / Tab / a click pick, Esc
+closes; a pick is re-checked as before (`setWorkingTabByUser`). Same change: a successful `/reset`
+and a failed resume that falls back to `session/new` forget the sent tab block, so the fresh session
+gets `[katashiro] working tab` on its next send (Orca, #243 review).
 
 ### 3.4 The 🔗 line: the target, synced to the agent and shown to the user
 

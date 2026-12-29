@@ -590,7 +590,10 @@ class Conn {
       : this.acpRequest("session/new", { cwd: ACP_CWD, mcpServers: this.browserMcpServers(st) });
     const p = req.then((res) => {
       if (gone()) return undefined;
-      if (!resuming) st.acpSessionId = res && res.sessionId;
+      if (!resuming) {
+        st.acpSessionId = res && res.sessionId;
+        forgetTabContext(st.convId);                     // a fresh session (first open, rebind, resume fallback) never saw the [katashiro] working tab block
+      }
       st.readyGen = gen;
       const conv = convs.get(st.convId);
       // U2 (§3.5) narrowed by A′ (tunnel-liveness §9.2): Katashiro cannot tell a resumed session

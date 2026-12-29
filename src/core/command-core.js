@@ -1,7 +1,7 @@
 // command-core.js — the pure half of the side panel's ⚡ command menu (Cancel / Reset session /
-// Compact context / Switch model) and of typed commands (`/cancel`, `/reset`, `/compact [what to
-// keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR docs/adr/loop.md, and
-// `/tab [words]`, ADR docs/adr/working-tab-decoupled.md §3.3).
+// Compact context / Switch model / Switch tab) and of typed commands (`/cancel`, `/reset`,
+// `/compact [what to keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR
+// docs/adr/loop.md, and `/tab [words]`, ADR docs/adr/working-tab-decoupled.md §3.3).
 //
 // Why raw commands: the OpenAB gateway answers a slash command itself only when the prompt text is
 // exactly the command (openab-core gateway.rs: `prompt.trim() == "/reset"`, handle_config_command).
@@ -24,13 +24,15 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
-  // The menu's entries (Brett, 2026-10-22; Compact context 2026-12-25): no Help, no /help. `words` are what a typed
+  // The menu's entries (Brett, 2026-10-22; Compact context 2026-12-25; Switch tab 2026-12-29, which
+  // opens the /tab picker, working-tab-decoupled §3.3): no Help, no /help. `words` are what a typed
   // `/<prefix>` filters on; `key` runs it directly when the menu was opened by ⚡ or Ctrl/⌘+/.
   const COMMANDS = Object.freeze([
     Object.freeze({ id: "cancel", label: "Cancel", desc: "Stop the agent's reply", key: "c", words: Object.freeze(["cancel"]) }),
     Object.freeze({ id: "reset", label: "Reset session", desc: "The agent forgets this conversation", key: "r", words: Object.freeze(["reset"]) }),
     Object.freeze({ id: "compact", label: "Compact context", desc: "The agent summarises this conversation to free its context", key: "k", words: Object.freeze(["compact"]) }),
     Object.freeze({ id: "model", label: "Switch model", desc: "Pick the model this agent uses", key: "m", words: Object.freeze(["model", "models", "switch"]) }),
+    Object.freeze({ id: "tab", label: "Switch tab", desc: "Pick the tab the agent works on", key: "t", words: Object.freeze(["tab", "tabs"]) }),
   ]);
   const byId = (id) => COMMANDS.find((c) => c.id === id) || null;
 
@@ -68,11 +70,12 @@
 
   /**
    * The menu's entries in order. While the agent is replying, Cancel comes first (and is the one
-   * pre-selected, index 0); otherwise Reset session and Switch model lead and Cancel is last.
+   * pre-selected, index 0); otherwise Reset session leads and Cancel is last. Switch tab comes after
+   * Switch model either way.
    * `query` (the text after a typed "/") keeps only the entries one of whose words starts with it.
    */
   function menuItems({ replying = false, query = "" } = {}) {
-    const order = replying ? ["cancel", "reset", "compact", "model"] : ["reset", "compact", "model", "cancel"];
+    const order = replying ? ["cancel", "reset", "compact", "model", "tab"] : ["reset", "compact", "model", "tab", "cancel"];
     const q = String(query || "").toLowerCase();
     return order.map(byId).filter((c) => !q || c.words.some((w) => w.startsWith(q)));
   }
@@ -90,7 +93,8 @@
   /**
    * A key pressed in the composer while the menu is open → what to do.
    * `via`: "typed" (opened by typing "/": letters filter, so they pass through to the composer) or
-   * "button" (⚡ or Ctrl/⌘+/: c / r / k / m run their command at once).
+   * "button" (⚡ or Ctrl/⌘+/: c / r / k / m / t run their command at once) or "pick" (the /tab
+   * picker: 1–9 pick one of its first nine tabs).
    * → { type: "move", delta } | { type: "run" } (the selected one) | { type: "run", id } |
    *   { type: "close" } | { type: "pass" } (let the composer have the key)
    */
@@ -327,7 +331,8 @@
 
   // --- /tab: the user picks the working tab (ADR docs/adr/working-tab-decoupled.md §3.3) ----------
 
-  const TAB_MENU_MAX = 9;                                // keys 1–9 pick from the menu
+  // The picker lists every pickable tab of the window (it scrolls); keys 1–9 pick the first nine.
+  const TAB_MENU_KEYS = 9;
   const TAB_TEXT = Object.freeze({
     gone: "找不到這個分頁（可能已經關閉），working tab 沒有改變。",
     noActive: "這個視窗沒有作用中的分頁，working tab 沒有改變。",
@@ -339,6 +344,7 @@
     otherConversation: (title) => `這個分頁屬於另一段對話「${title}」：agent 只在那段對話裡用它。要在這裡用，先把分頁拖出那個群組。`,
     noMatch: (q) => `這個視窗沒有標題或網址符合「${q}」的分頁，working tab 沒有改變。`,
     noConversation: "目前沒有開著的對話，/tab 沒有對象。",
+    noTabs: "這個視窗沒有可以當 working tab 的分頁：先打開一個網頁，再打 /tab。",
   });
 
   const tabUrl = (t) => (t && (t.url || t.pendingUrl)) || "";
@@ -378,8 +384,11 @@
     return list.filter((t) => { const hay = `${t.title || ""} ${tabUrl(t)}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
   }
 
-  /** One /tab pick-menu entry (the ⚡ menu's shape): title, where it is, key 1–9. */
-  function tabMenuItem(tab, i) {
+  /**
+   * One /tab picker entry (the ⚡ menu's shape): title, where it is, key 1–9 for the first nine.
+   * `working`: it is the conversation's working tab now (the line says so).
+   */
+  function tabMenuItem(tab, i, { working = false } = {}) {
     const title = String(tab.title || "").replace(/\s+/g, " ").trim() || "(untitled)";
     let desc = "";
     try {
@@ -387,28 +396,42 @@
       desc = u.protocol === "chrome-extension:" ? "Katashiro 畫布" : `${u.host}${u.pathname}`;
     } catch (_) { /* no URL */ }
     const cap = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-    return { id: `tab:${tab.id}`, tabId: tab.id, label: cap(title, 60), desc: cap(desc, 60), key: i < TAB_MENU_MAX ? String(i + 1) : "" };
+    desc = cap(desc, 60);
+    if (working) desc = desc ? `🔗 working tab · ${desc}` : "🔗 working tab";
+    return { id: `tab:${tab.id}`, tabId: tab.id, label: cap(title, 60), desc, key: i < TAB_MENU_KEYS ? String(i + 1) : "" };
   }
 
   /**
-   * `/tab` and `/tab <words>` for the panel window's `tabs` → what the panel does:
-   *   { pick: tab }    `/tab`: the active tab, when it may be the working tab
-   *   { menu: items }  `/tab <words>`: the matching tabs that may be (≤ 9, the ⚡ menu's shape)
-   *   { refuse: text } nothing to pick, with the reason (the first match's, when every match is refused)
+   * The picker's filter while the composer holds "/tab " (the space opens the picker at once, before
+   * Enter): the words after it, trimmed ("" right after the space) → string; anything else → null.
    */
-  function planTabCommand({ arg = "", tabs = [], canvasBase = "", groupOwners = {} } = {}) {
-    const q = String(arg == null ? "" : arg).trim();
-    if (!q) {
-      const active = (tabs || []).find((t) => t && t.active);
-      if (!active) return { refuse: TAB_TEXT.noActive };
-      const why = tabRefusal({ tab: active, canvasBase, groupOwners });
-      return why ? { refuse: why } : { pick: active };
-    }
+  function tabPickerQuery(text) {
+    const m = /^\/tab\s([\s\S]*)$/i.exec(String(text == null ? "" : text));
+    return m ? m[1].trim() : null;
+  }
+
+  /**
+   * The /tab picker for the panel window's `tabs` → { items, empty }:
+   *   items  the tabs whose title or URL holds every word of `query` (tabMatches) and that may be the
+   *          working tab (tabRefusal: other conversations' groups, chrome://, blank, the gallery …
+   *          are left out) — the active tab first (pre-selected: a bare Enter keeps it), then the
+   *          rest in tab order; no cap (the menu scrolls), keys 1–9 on the first nine.
+   *   empty  when no item is left: why (no match, or the refusal of the active / first match), else null.
+   * `workingTabId`: the conversation's working tab now, marked 🔗 in its line.
+   */
+  function tabPickerItems({ tabs = [], query = "", canvasBase = "", groupOwners = {}, workingTabId = null } = {}) {
+    const q = String(query == null ? "" : query).trim();
     const hits = tabMatches(tabs, q);
-    if (!hits.length) return { refuse: TAB_TEXT.noMatch(q) };
     const ok = hits.filter((t) => !tabRefusal({ tab: t, canvasBase, groupOwners }));
-    if (!ok.length) return { refuse: tabRefusal({ tab: hits[0], canvasBase, groupOwners }) };
-    return { menu: ok.slice(0, TAB_MENU_MAX).map(tabMenuItem) };
+    const active = ok.find((t) => t.active);
+    const ordered = active ? [active, ...ok.filter((t) => t !== active)] : ok;
+    const items = ordered.map((t, i) => tabMenuItem(t, i, { working: workingTabId != null && t.id === workingTabId }));
+    let empty = null;
+    if (!items.length) {
+      if (!hits.length) empty = q ? TAB_TEXT.noMatch(q) : TAB_TEXT.noTabs;
+      else empty = tabRefusal({ tab: hits.find((t) => t.active) || hits[0], canvasBase, groupOwners });
+    }
+    return { items, empty };
   }
 
   // --- the context meter (header, beside ☁️): how full the agent's context window is -----------
@@ -447,6 +470,6 @@
     menuItems, menuQuery, menuKey, moveSelection, composerShortcut, parseCommand, blocker,
     parseModelList, parseSwitchReply, parseResetReply, resetDetail, queuedCounts, withoutAskAnswers,
     replyText, resetMessage, switchMessage,
-    TAB_TEXT, TAB_MENU_MAX, tabRefusal, tabMatches, tabMenuItem, planTabCommand,
+    TAB_TEXT, TAB_MENU_KEYS, tabRefusal, tabMatches, tabMenuItem, tabPickerQuery, tabPickerItems,
   };
 });

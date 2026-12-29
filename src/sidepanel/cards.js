@@ -14,8 +14,9 @@
 // section (not cards).
 
 // --- ⚡ command menu and commands (command-core.js) ------------------------------------------------
-// Cancel / Reset session / Switch model. Opened by ⚡ (the slot ⏹ takes while a reply runs), by
-// Ctrl/⌘+/, or by typing "/" first in the composer (then letters filter). A command never goes
+// Cancel / Reset session / Compact context / Switch model / Switch tab (the /tab picker). Opened by
+// ⚡ (the slot ⏹ takes while a reply runs), by Ctrl/⌘+/, or by typing "/" first in the composer
+// (then letters filter; "/tab " opens the tab picker instead). A command never goes
 // through the prompt queue or gets the [time user] header: Cancel is session/cancel; Reset and
 // Switch model send the bare gateway command as their own prompt (Conn.runRawCommand) and turn the
 // gateway's plain-text answer into a Katashiro card or a muted system line. Commands, their cards
@@ -36,6 +37,7 @@ function clearComposerHint() {
 
 // `keep`: the entry to keep selected if it is still listed (a refresh while the user moves through it).
 function openCmdMenu(via, query = "", keep = null) {
+  tabPickerGen++;                                        // a /tab picker still looking up its tabs does not replace this menu
   const replying = onScreenReplying();
   const items = CommandCore.menuItems({ replying, query });
   if (!items.length) { closeCmdMenu(); return; }
@@ -46,6 +48,7 @@ function openCmdMenu(via, query = "", keep = null) {
 }
 
 function closeCmdMenu() {
+  tabPickerGen++;                                        // a /tab picker still looking up its tabs does not open
   cmdMenuState = null;
   cmdMenu.hidden = true;
   cmdMenu.replaceChildren();
@@ -54,7 +57,7 @@ function closeCmdMenu() {
 
 function renderCmdMenu() {
   const m = cmdMenuState;
-  cmdMenu.replaceChildren(...m.items.map((c, i) => {
+  const rows = m.items.map((c, i) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = `cmd-item${i === m.selected ? " selected" : ""}`;
@@ -70,46 +73,102 @@ function renderCmdMenu() {
     const key = document.createElement("span");
     key.className = "cmd-item-key";
     key.textContent = c.key;
-    b.append(label, desc, key);
+    b.append(label, desc);
+    if (c.key) b.append(key);                            // picker rows past the ninth have no digit key
     b.addEventListener("mousedown", (e) => e.preventDefault());   // the composer keeps the focus
     b.addEventListener("click", () => runCmdMenuItem(c.id));
     return b;
-  }));
+  });
+  if (!rows.length && m.empty) {                         // the /tab picker with nothing to pick: why
+    const d = document.createElement("div");
+    d.className = "cmd-item disabled";
+    d.setAttribute("aria-disabled", "true");
+    d.addEventListener("mousedown", (e) => e.preventDefault());   // the composer keeps the focus
+    const desc = document.createElement("span");
+    desc.className = "cmd-item-desc";
+    desc.textContent = m.empty;
+    d.appendChild(desc);
+    rows.push(d);
+  }
+  cmdMenu.replaceChildren(...rows);
   cmdMenu.hidden = false;
   cmdBtn.setAttribute("aria-expanded", "true");
+  const sel = cmdMenu.querySelector(".cmd-item.selected");
+  if (sel) sel.scrollIntoView({ block: "nearest" });     // a long tab list scrolls; the selection stays in view
 }
 
-// /tab <words> (working-tab-decoupled §3.3): the same menu, listing tabs to pick (CommandCore.planTabCommand
-// items: label = title, desc = where, key = 1–9). Enter / a click / its key picks; Esc or typing closes it.
-function openTabPickMenu(convId, items) {
+// The /tab picker (working-tab-decoupled §3.3, 2026-12-29 follow-up): the same menu, listing the
+// panel window's pickable tabs (CommandCore.tabPickerItems: the active one first and pre-selected,
+// label = title, desc = where, key = 1–9 on the first nine; it scrolls). State: via "tab", `typed`
+// (opened by "/tab " in the composer: the words after it filter live, Enter / a click picks and
+// clears the composer) or not (/tab + Enter, ⚡ → Switch tab: typing closes it, like ⚡'s menu). The
+// tabs are looked up once when it opens (`ctx`); filtering is synchronous from then on.
+let tabPickerGen = 0;
+async function openTabPicker(convId, { typed = false, query = "", refuseIfEmpty = false } = {}) {
+  const gen = ++tabPickerGen;
+  const ctx = await tabPickerContext(convId);
+  if (gen !== tabPickerGen || conversationId !== convId) return;           // superseded / switched meanwhile
+  if (typed) {
+    const q = CommandCore.tabPickerQuery(messageInput.value);
+    if (q === null) return;                                                // the composer moved on
+    query = q;
+  }
+  const first = CommandCore.tabPickerItems({ ...ctx, query });
+  if (refuseIfEmpty && !first.items.length) { closeCmdMenu(); appendSystemMessage(first.empty); return; }
   clearComposerHint();
-  const onPick = (id) => {
-    const it = items.find((i) => i.id === id);
-    if (it && conversationId === convId) setWorkingTabByUser(convId, it.tabId).catch(() => {});
-  };
-  cmdMenuState = { via: "pick", query: "", items, replying: onScreenReplying(), selected: 0, onPick };
-  renderCmdMenu();
+  cmdMenuState = { via: "tab", typed, convId, ctx, query: "", items: [], empty: null, replying: onScreenReplying(), selected: 0 };
+  filterTabPicker(query);
   messageInput.focus();
+}
+
+// Re-filter the open picker; `keep`: the entry to keep selected if it is still listed.
+function filterTabPicker(query, keep = null) {
+  const m = cmdMenuState;
+  const { items, empty } = CommandCore.tabPickerItems({ ...m.ctx, query });
+  const kept = keep ? items.findIndex((i) => i.id === keep) : -1;
+  Object.assign(m, { query, items, empty, selected: kept >= 0 ? kept : 0 });
+  renderCmdMenu();
+}
+
+// The composer's text changed and is "/tab …" (CommandCore.tabPickerQuery → `query`): filter the
+// typed picker, or open it (the space after /tab opens it at once, before Enter).
+function tabPickerInput(query) {
+  const m = cmdMenuState;
+  if (m && m.via === "tab" && m.typed && m.convId === conversationId) {
+    filterTabPicker(query, m.items[m.selected] ? m.items[m.selected].id : null);
+    return;
+  }
+  if (m) closeCmdMenu();
+  if (!currentConv || !conversationId) { showComposerHint(CommandCore.TAB_TEXT.noConversation); return; }
+  openTabPicker(conversationId, { typed: true }).catch((e) => console.warn("katashiro: /tab picker failed:", e));
 }
 
 // The reply started or ended while the menu is open: re-order it (Cancel first while replying).
 function refreshCmdMenu() {
   const m = cmdMenuState;
-  if (!m || m.onPick || m.replying === onScreenReplying()) return;
+  if (!m || m.via === "tab" || m.replying === onScreenReplying()) return;   // the picker does not depend on it
   openCmdMenu(m.via, m.query);
 }
 
 // A key in the composer while the menu is open; true if the menu took it.
 function cmdMenuKey(e) {
   const m = cmdMenuState;
-  const a = CommandCore.menuKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, via: m.via, items: m.items });
+  const typed = m.via === "typed" || (m.via === "tab" && m.typed);
+  // The picker: 1–9 pick (via "pick"), except once filter words are typed — then digits are text.
+  const via = m.via === "tab" ? (m.typed && m.query ? "typed" : "pick") : m.via;
+  const a = CommandCore.menuKey({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, via, items: m.items });
   if (a.type === "move") { m.selected = CommandCore.moveSelection(m.selected, a.delta, m.items.length); renderCmdMenu(); }
   else if (a.type === "close") closeCmdMenu();
-  else if (a.type === "run") runCmdMenuItem(a.id || m.items[m.selected].id);
+  else if (a.type === "run" && !a.id && !m.items.length) {
+    // The picker with nothing to pick: typed, Enter goes on to send "/tab <words>" (its system line
+    // says why); from ⚡, it just closes (the composer may hold an unrelated draft).
+    closeCmdMenu();
+    if (typed && e.key === "Enter") return false;
+  } else if (a.type === "run") runCmdMenuItem(a.id || m.items[m.selected].id);
   else {
-    // Opened by ⚡ / Ctrl+/: typing anything else closes it (the text is the user's draft). Opened
-    // by typing "/": the input handler re-filters.
-    if (m.via !== "typed" && e.key.length === 1 && !e.ctrlKey && !e.metaKey) closeCmdMenu();
+    // Opened by ⚡ / Ctrl+/ (or a non-typed picker): typing anything else closes it (the text is the
+    // user's draft). Opened by typing "/" or "/tab ": the input handler re-filters.
+    if (!typed && e.key.length === 1 && !e.ctrlKey && !e.metaKey) closeCmdMenu();
     return false;
   }
   e.preventDefault();
@@ -120,7 +179,12 @@ function runCmdMenuItem(id) {
   const m = cmdMenuState;
   const typed = m && m.via === "typed";
   closeCmdMenu();
-  if (m && m.onPick) { m.onPick(id); return; }            // a /tab pick menu
+  if (m && m.via === "tab") {                            // the /tab picker: same as /tab's pick
+    const it = m.items.find((i) => i.id === id);
+    if (m.typed) clearComposer();                        // consumes the typed "/tab …"
+    if (it && conversationId === m.convId) setWorkingTabByUser(m.convId, it.tabId).catch(() => {});
+    return;
+  }
   // A command picked from a typed "/re" consumes that text; from ⚡ the draft stays.
   if (runCommand({ id }) && typed) clearComposer();
 }
@@ -313,6 +377,7 @@ function confirmReset(c, st) {
         if (CommandCore.parseResetReply(text)) {
           closePendingAsks(c, "restart", st.convId);
           clearContextUsage(st.convId);
+          forgetTabContext(st.convId);                   // the new session never saw the [katashiro] working tab block
         }
         appendSystemMessage(CommandCore.resetMessage(text), conv);
         if (droppedAnswers) appendSystemMessage(CommandCore.TEXT.askAnswersDropped(droppedAnswers), conv);
