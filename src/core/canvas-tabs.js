@@ -367,8 +367,11 @@
    */
   function pageToolTarget({ working, active, panelWindowId = null, ownCanvasTool = false, canvasBase = "", galleryBase = "" } = {}) {
     if (working && (!Number.isInteger(panelWindowId) || working.windowId === panelWindowId)) {
-      const own = ownCanvasTool && (classifyTab(working, canvasBase) === "canvas" || isGalleryTab(working, galleryBase));
-      if (scriptable(working) || own) return { tab: working, fallback: false };
+      // A working tab in this window is THE target even when this tool cannot run there (a DOM tool
+      // on a canvas, a chrome:// page): the dispatch then refuses with its usual reason. Never fall
+      // through to the tab in front — a write would land on whatever the user is viewing (review of
+      // the first cut). The fallback below is only for no working tab / one in another window.
+      return { tab: working, fallback: false };
     }
     if (!active) return { tab: null, fallback: false };
     return { tab: active, fallback: !working || working.id !== active.id };

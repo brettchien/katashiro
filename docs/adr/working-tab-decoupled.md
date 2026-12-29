@@ -48,7 +48,10 @@ For the conversation on screen, a page tool (anything not `sessionScope`) resolv
 
 1. the conversation's **working tab** (`resolveWorkingTab`, re-validated as today), if it is in the
    panel's window and scriptable (or Katashiro's own canvas tab for `ownCanvas` tools);
-2. else the **active tab of the panel's window**, as today. After the call it becomes the working
+   A working tab in the panel's window is the target **even when the tool cannot run there** (a DOM
+   tool on a canvas, a `chrome://` page): the call is refused with its usual reason, never redirected
+   to the tab in front, so a write cannot land on the page the user happens to be viewing.
+2. only when there is no working tab (or it is in another window), the **active tab of the panel's window**, as today. After the call it becomes the working
    tab (`onTabUsed`), so a fresh conversation behaves exactly as before.
 
 The tab is **not** activated. Act mode still gates writes. A write to a working tab the user is not
