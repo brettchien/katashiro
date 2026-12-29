@@ -77,7 +77,7 @@ actually pressed Decline.
 - openab core: `prompt_hard_timeout` (30 min from prompt start) ends the whole turn.
 - openab gateway: the ACP prompt idle timer (180 s, `ACP_PROMPT_IDLE_TIMEOUT_SECS`). The core's 30 s
   `keepalive` resets it while the agent is silent, and a waiting elicitation is silence.
-- Katashiro: `TURN_IDLE_TIMEOUT_MS` 10 min and `TURN_MAX_TIMEOUT_MS` 35 min. The gateway swallows
+- Katashiro: `TURN_IDLE_TIMEOUT_MS` 30 min (10 min until 2026-12) and `TURN_MAX_TIMEOUT_MS` 35 min. The gateway swallows
   `keepalive` (it does not reach the client), so the panel sees a silent turn while a card waits.
 
 ### 1.4 Prior art upstream: openabdev/openab#1533 (closed, not merged)
