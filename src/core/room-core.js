@@ -130,13 +130,15 @@
   // the last sign of life (start, or the latest activity: a session/update for its session, or the
   // agent driving our MCP tunnel) — or at `maxMs` after the start, whichever comes first. A long
   // tool-heavy turn keeps streaming tool events and so keeps going; `maxMs` sits above the core's
-  // own prompt hard timeout (30 min) so the client is never the first to give up on a live turn.
+  // own prompt hard timeout (30 min), so a turn that keeps streaming is never cut by the client first.
   // Note: one long tool call (a build, a sleep, a subagent) is silent end to end: openab's keepalives
   // stop at the gateway and are never forwarded, so the client hears nothing while the server knows
   // the turn is alive. At 10 min this cancelled live turns. A turn that is really dead is caught
   // server-side (the gateway's keepalive-backed idle timeout answers with an error in minutes;
-  // core's 30-min hard timeout bounds the rest), so `idleMs` only backs those up: 30 min.
-  const TURN_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+  // core's 30-min hard timeout bounds the rest), so `idleMs` only backs those up: 25 min, a clear
+  // margin under core's 30 (at exactly 30 the two raced). A single silent stretch over 25 min is
+  // treated as dead — the accepted trade-off.
+  const TURN_IDLE_TIMEOUT_MS = 25 * 60 * 1000;
   const TURN_MAX_TIMEOUT_MS = 35 * 60 * 1000;
   // → { at, reason }: when the turn times out and why ("idle" | "max"), given what we know now.
   function turnDeadline(f) {

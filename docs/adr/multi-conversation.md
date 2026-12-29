@@ -582,7 +582,7 @@ still run only in the current conversation (§3.5); P2 lifts that.
   tunnel. Revisit after live use.
 - **Stop** in the tab strip sends `session/cancel`; a conversation counts as running until its
   `session/prompt` settles, not from the click (§1.2).
-- Limits that still apply: one tool call ≤ 170 s (tunnel), 180 s agent idle ceiling, turn idle 30 min,
+- Limits that still apply: one tool call ≤ 170 s (tunnel), 180 s agent idle ceiling, turn idle 25 min,
   turn cap 35 min. The panel must stay open: closing it ends every background turn (P3).
 - Before starting: a two-session test client that streams on both sessions at once and calls tools
   on both tunnels (the code read in §1.2 is not a live test). Done: #135 / #137, run against the live
