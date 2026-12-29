@@ -396,7 +396,7 @@ class Conn {
       this.ws.close();
     }
     // onclose is detached: settle the old socket's requests here, as it would. An in-flight turn is
-    // requeued and resent on the new socket (as after a drop), instead of timing out ~10 min later
+    // requeued and resent on the new socket (as after a drop), instead of timing out at the idle timeout
     // with the new socket open — the "cancel" path, which would session/cancel whatever turn runs
     // then and leave a stale prompt that never answers (#182 review: Jellyfish).
     this.rejectAllPending("connection closed");
@@ -507,7 +507,7 @@ class Conn {
     }
     // onclose is detached: settle the socket's requests here — but not as "connection closed",
     // which means "reconnect and resend": this conn will not reconnect, so an in-flight turn must
-    // end as stopped, now, not requeue (or time out ~10 min later and requeue then) and promise a
+    // end as stopped, now, not requeue (or time out at the idle timeout and requeue then) and promise a
     // resend that never comes (#183 follow-up).
     this.rejectAllPending(RoomCore.DISCONNECTED_REASON);
     this.clearStalePrompts();                            // onclose is detached: forget its turns here

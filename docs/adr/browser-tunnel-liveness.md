@@ -416,6 +416,10 @@ three half-open cases therefore have three different bounds, and only the first 
   traffic — or `TURN_MAX_TIMEOUT_MS` (35 min) after the start; see `RoomCore.turnDeadline`. The
   silent-turn half-open bound is therefore still 10 min; a gateway keepalive forwarded to the client
   would let the idle bound shrink.)*
+  *(2026-12: `TURN_IDLE_TIMEOUT_MS` raised to 30 min. At 10 min it cancelled live turns whose one long
+  tool call or subagent sent no `session/update` — openab's keepalives stop at the gateway. Trade-off:
+  the silent-turn half-open bound is now 30 min. Forwarding the gateway keepalive to the client is
+  still the lever that would let it shrink again.)*
 - **non-silent half-open** (frames flowing / a live outbound send) — `onclose` fires promptly on the RST.
 - **idle half-open** — caught by the idle probe in **~125 s** (a 60 s-interval probe, then one more after
   another interval, to reach the ≥2 debounce). Worth watching for during live testing.
