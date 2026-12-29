@@ -470,7 +470,7 @@ test("turnDeadline: never later than maxMs after the start, however busy the tur
 test("turnDeadline: activity stamped before the turn (a previous turn) does not count", () => {
   assert.deepEqual(RoomCore.turnDeadline({ startedAt: 1000, lastActivityAt: 0, idleMs: 600, maxMs: 2100 }), { at: 1600, reason: "idle" });
 });
-test("turn timeouts: the max sits above the core's 30-min prompt hard timeout, idle at most it", () => {
+test("turn timeouts: the max sits above the core's 30-min prompt hard timeout, idle at least it", () => {
   assert.ok(RoomCore.TURN_MAX_TIMEOUT_MS > 30 * 60 * 1000);
   assert.ok(RoomCore.TURN_IDLE_TIMEOUT_MS < RoomCore.TURN_MAX_TIMEOUT_MS);
   // A silent long tool call (no keepalive reaches the client) must not be cancelled before core
