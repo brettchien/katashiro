@@ -81,6 +81,7 @@ function renderCmdMenu() {
     const d = document.createElement("div");
     d.className = "cmd-item disabled";
     d.setAttribute("aria-disabled", "true");
+    d.addEventListener("mousedown", (e) => e.preventDefault());   // the composer keeps the focus
     const desc = document.createElement("span");
     desc.className = "cmd-item-desc";
     desc.textContent = m.empty;
