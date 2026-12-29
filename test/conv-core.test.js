@@ -1003,3 +1003,45 @@ test("moveTargets (§7.3): every other conversation, open or archived, never a d
   assert.deepEqual(C.moveTargets({ index, exclude: ID(1), query: "market research", now: 1000 }).map((r) => r.id), [ID(2)]);
   assert.deepEqual(C.moveTargets({ index: {}, exclude: ID(1), now: 1 }), []);
 });
+
+// --- the working tab block and the 🔗 line (ADR docs/adr/working-tab-decoupled.md §3.4) ---------
+
+test("tabContextUrl / tabContextTitle: no credentials, query or fragment; capped", () => {
+  assert.equal(C.tabContextUrl("https://u:p@a.example/x/y?token=abc#frag"), "https://a.example/x/y");
+  assert.equal(C.tabContextUrl("https://a.example/" + "p".repeat(300)).length, C.TAB_URL_MAX);
+  assert.ok(C.tabContextUrl("https://a.example/" + "p".repeat(300)).endsWith("…"));
+  assert.equal(C.tabContextUrl("chrome-extension://kata/canvas.html?id=cv_0123456789ab"), "chrome-extension://kata/canvas.html?id=cv_0123456789ab");
+  assert.equal(C.tabContextUrl("chrome-extension://kata/canvas.html?id=cv_0123456789ab&view=agent"), "chrome-extension://kata/canvas.html");
+  assert.equal(C.tabContextUrl("not a url?secret=1"), "not a url");
+  assert.equal(C.tabContextTitle("  a\n  b "), "a b");
+  assert.equal(C.tabContextTitle(""), "(untitled)");
+  const long = C.tabContextTitle("字".repeat(100));
+  assert.equal(long.length, C.TAB_TITLE_MAX);
+  assert.ok(long.endsWith("…"));
+});
+
+test("tabContextBlock: only when the working tab changed since the last prompt, or the user views another tab", () => {
+  const w = { id: 5, title: "Board", url: "https://jira.example/board?x=1" };
+  const v = { id: 6, title: "Mail \"inbox\"", url: "https://mail.example/#inbox" };
+  const first = C.tabContextBlock({ working: w, viewing: w, lastSent: null });
+  assert.equal(first, '[katashiro] working tab: "Board" https://jira.example/board');
+  // sent once: nothing on the next send while nothing changed
+  assert.equal(C.tabContextBlock({ working: w, viewing: w, lastSent: C.tabContextKey(w) }), null);
+  // navigated (URL) or retitled: sent again
+  assert.ok(C.tabContextBlock({ working: { ...w, url: "https://jira.example/b2" }, viewing: null, lastSent: C.tabContextKey(w) }));
+  assert.ok(C.tabContextBlock({ working: { ...w, title: "Board 2" }, viewing: null, lastSent: C.tabContextKey(w) }));
+  // the user is on another tab: both lines, every send
+  assert.equal(C.tabContextBlock({ working: w, viewing: v, lastSent: C.tabContextKey(w) }),
+    '[katashiro] working tab: "Board" https://jira.example/board\n[katashiro] user is viewing: "Mail \\"inbox\\"" https://mail.example/');
+  // no working tab: nothing to say
+  assert.equal(C.tabContextBlock({ working: null, viewing: v }), null);
+  assert.equal(C.withTabContext("[t user]\nhi", "[katashiro] working tab: x"), "[katashiro] working tab: x\n\n[t user]\nhi");
+  assert.equal(C.withTabContext("hi", null), "hi");
+});
+
+test("workingTabLine: the 🔗 line names the tab and where it is", () => {
+  assert.equal(C.workingTabLine({ title: "Board", url: "https://jira.example/board?token=x" }), "🔗 working tab：Board — jira.example/board");
+  assert.equal(C.workingTabLine({ title: "Deck", url: "chrome-extension://kata/canvas.html?id=cv_0123456789ab" }), "🔗 working tab：Deck — Katashiro 畫布");
+  assert.equal(C.workingTabLine({ title: "Board", url: "https://jira.example/board" }, { screenshot: true }), "🔗 截圖：切到 working tab：Board — jira.example/board");
+  assert.equal(C.workingTabLine({ title: "", url: "" }), "🔗 working tab：(untitled)");
+});

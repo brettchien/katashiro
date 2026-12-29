@@ -338,17 +338,42 @@
   }
 
   /**
-   * The conversation's working tab (§4.3), re-validated: the tab with the saved id if it still shows
-   * the same origin (the user or the agent may have navigated it since); else (tab ids are reused after
-   * a browser restart) the first open tab with exactly the saved URL; else null.
-   * saved = { id, url } | null.
+   * The conversation's working tab (§4.3), re-validated. Saved in this browser session (`session`,
+   * a token kept in storage.session, matches saved.session): the tab with the saved id, wherever it
+   * has navigated since, or null once it is closed — never another tab (working-tab-decoupled §3.1:
+   * a redirect or a link the agent followed must not move the target to the tab in front; review
+   * #243: Orca). Saved in an earlier session (tab ids are reused after a browser restart) or with no
+   * token: the tab with the saved id if it still shows the same origin; else the first open tab with
+   * exactly the saved URL; else null.
+   * saved = { id, url, session? } | null.
    */
-  function pickWorkingTab({ saved, tabs }) {
+  function pickWorkingTab({ saved, tabs, session = null }) {
     if (!saved || typeof saved.url !== "string") return null;
     const list = tabs || [];
     const byId = list.find((t) => t && t.id === saved.id);
+    if (session && saved.session === session) return byId || null;
     if (byId && originOf(urlOf(byId)) !== null && originOf(urlOf(byId)) === originOf(saved.url)) return byId;
     return list.find((t) => t && urlOf(t) === saved.url) || null;
+  }
+
+  /**
+   * working-tab-decoupled §3.1: the tab a page tool of the conversation ON SCREEN acts on.
+   * `working` = its working tab, re-validated (pickWorkingTab), or null; `active` = the active tab of
+   * the panel's window, or null. The working tab wins whenever it is in the panel's window, even
+   * one this tool cannot run on (the dispatch refuses there); else the active tab, and `fallback`
+   * says it then becomes the working tab (true only when it is not already the working tab).
+   * → { tab: tab | null, fallback }
+   */
+  function pageToolTarget({ working, active, panelWindowId = null } = {}) {
+    if (working && (!Number.isInteger(panelWindowId) || working.windowId === panelWindowId)) {
+      // A working tab in this window is THE target even when this tool cannot run there (a DOM tool
+      // on a canvas, a chrome:// page): the dispatch then refuses with its usual reason. Never fall
+      // through to the tab in front — a write would land on whatever the user is viewing (review of
+      // the first cut). The fallback below is only for no working tab / one in another window.
+      return { tab: working, fallback: false };
+    }
+    if (!active) return { tab: null, fallback: false };
+    return { tab: active, fallback: !working || working.id !== active.id };
   }
 
   /**
@@ -393,5 +418,5 @@
     return { close, keep, needNewTab };
   }
 
-  return { GROUP_TITLE, GROUP_COLOR, KEPT_GROUP_COLOR, restorableUrl, groupTabUrls, otherGroupIds, planGroupRestore, pickWorkingTab, planGroupSwitch, planArchiveClose, TAB_GROUP_NONE, SPLIT_NONE, groupOf, inSplit, classifyTab, planCanvasGroup, adoptableGroupId, adjacentIndex, splitBlocker, planBeside, planRestore, compareTabUrl, isCompareTabFor, compareTabsFor, planCompare, compareTabProps, canvasTabUrl, pickCanvasTab, isGalleryTab, galleryUrl, openGalleryTab, requestConvOpen };
+  return { GROUP_TITLE, GROUP_COLOR, KEPT_GROUP_COLOR, restorableUrl, groupTabUrls, otherGroupIds, planGroupRestore, pickWorkingTab, pageToolTarget, planGroupSwitch, planArchiveClose, TAB_GROUP_NONE, SPLIT_NONE, groupOf, inSplit, classifyTab, planCanvasGroup, adoptableGroupId, adjacentIndex, splitBlocker, planBeside, planRestore, compareTabUrl, isCompareTabFor, compareTabsFor, planCompare, compareTabProps, canvasTabUrl, pickCanvasTab, isGalleryTab, galleryUrl, openGalleryTab, requestConvOpen };
 });

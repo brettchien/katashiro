@@ -223,6 +223,9 @@ class Conn {
       // act on its working tab, checked by backgroundTabFor. Both read at dispatch time.
       refuse: (name, args) => (st.convId === conversationId ? null : BrowserMcp.backgroundRefusal(name, args)),
       backgroundTab: st.convId === conversationId ? undefined : (o) => backgroundTabFor(st.convId, o),
+      // working-tab-decoupled §3.1: on screen, page tools act on the working tab by id (else the
+      // active tab of the panel's window, which then becomes the working tab), never activating it.
+      pageTarget: st.convId === conversationId ? () => pageTargetFor(st.convId) : undefined,
       // Per-tool activity signal for the chat transcript: name + outcome + MASKED args/summary/ms
       // (browser-mcp.js applies each tool's redact hook; raw args never reach the UI).
       onToolCall: (info) => this.renderToolActivity(info, st),
@@ -245,7 +248,9 @@ class Conn {
       // ask_user shows its card in THIS agent's turn, and the answer comes back to THIS session only.
       askUser: (args) => this.askUser(args, st),
       // P1b (ADR §4.3): the tab this conversation's agent acted on becomes its working tab; a tab it
-      // opened (new_tab) also joins the conversation's tab group (§4.1).
+      // opened (new_tab) also joins the conversation's tab group (§4.1). o.fallback / o.front
+      // (working-tab-decoupled §3.4, §3.5): a page tool fell back to the tab in front, or the
+      // screenshot brought the working tab forward — the panel writes a 🔗 line.
       // Returns the promise: new_tab / switch_tab await it, so a background conversation's next page
       // tool finds the tab already in its group and recorded as its working tab; false = it is not.
       onTabUsed: (tabId, o) => noteWorkingTab(st.convId, tabId, o).catch(() => false),
@@ -754,6 +759,7 @@ class Conn {
     st.askAnswers.clear();
     st.pendingImages.length = 0;
     st.resendPending = false;
+    forgetTabContext(st.convId);                         // the dropped prompts may have carried the tab block
     this.inState(st, () => appendSystemMessage(RoomCore.queueDroppedText(this.name, promised)));
     updateStopButton();                                  // refreshes the ⚡ cards' queued count too
   }

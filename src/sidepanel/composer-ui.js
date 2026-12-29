@@ -224,6 +224,21 @@ function afterPageSend(fn) {
   p.then(() => { if (pageSendChain === p) pageSendChain = null; });
 }
 
+// working-tab-decoupled §3.4: a user send's prompt waits for its tab block (an async tab lookup)
+// before it is queued; later prompts of that conversation queue behind it, so the order holds.
+// The bubble and everything else of postUserText stay synchronous.
+const promptChains = new Map();                          // convId → Promise of the last deferred enqueue
+function enqueueInOrder(convId, blockPromise, enqueue) {
+  const prev = promptChains.get(convId);
+  if (!prev && !blockPromise) { enqueue(null); return; }
+  const p = (prev || Promise.resolve())
+    .then(() => blockPromise || null).catch(() => null)
+    .then(enqueue)
+    .catch((e) => console.warn("katashiro: queueing the prompt failed:", e));
+  promptChains.set(convId, p);
+  p.then(() => { if (promptChains.get(convId) === p) promptChains.delete(convId); });
+}
+
 // Send a user turn to the on-screen conversation's agent, under a [time user (↩ quoted)] header
 // (RoomCore.framePrompt; the gateway adds its own sender_context on top).
 function sendMessage() {
@@ -250,11 +265,11 @@ function sendMessage() {
   if (capError) { appendSystemMessage(capError); return; }
   const replyTo = replyTarget;                           // what this message answers (or null)
   setReplyTarget(null);
+  // working-tab-decoupled §3.2: the send no longer brings the working tab forward (Q6 removed);
+  // §3.4: the prompt says which tab the agent acts on, when that changed or the user views another.
   const post = (pageAt) => {
-    if (!postUserText(text, images, replyTo, files, pageAt).length) appendSystemMessage("訊息沒有送出：這段對話的 agent 目前沒有連線（看上方 chip 的狀態，或稍後再送）。");
-    // Q6 (multi-conversation §4.3): at the send — never mid-turn — bring the conversation's working
-    // tab to the front if the user is looking at another tab.
-    switchToWorkingTab(conversationId).catch(() => {});
+    const tabBlock = tabContextFor(conversationId).catch(() => null);
+    if (!postUserText(text, images, replyTo, files, pageAt, tabBlock).length) appendSystemMessage("訊息沒有送出：這段對話的 agent 目前沒有連線（看上方 chip 的狀態，或稍後再送）。");
   };
   // 💬 Ask agent on a page (ADR page-send-to-agent §2.4): at Enter, look at the tab again — closed,
   // or navigated to another document, is said in the prompt. That look is async, so this send (and
@@ -407,7 +422,8 @@ async function handlePageAsk(p) {
   if (pick.switchTo) switchConversation(pick.id);        // P2: never blocked, a running reply continues behind
   if (conversationId !== pick.id) return;
   // §4.3: the agent's page tools act on this tab next. Never moved into a group (Q7, §4.1).
-  noteWorkingTab(pick.id, p.tabId).catch(() => {});
+  // working-tab-decoupled §3.4: a user act, so a change gets its 🔗 line.
+  noteWorkingTab(pick.id, p.tabId, { announce: "change" }).catch(() => {});
   setReplyTarget({ page: p, convId: pick.id });          // replaces a ↩ / 💬 chip: one target per message
   hintPageAskInput();
 }

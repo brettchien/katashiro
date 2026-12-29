@@ -149,8 +149,9 @@ export class FakeGateway {
       }
       case "session/prompt": {
         const text = (p.prompt || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-        // userText: what the user typed, without Katashiro's "[<time> user]" header line (and host lines).
-        const userText = text.split("\n").filter((l) => !/^\[.*\]$/.test(l.trim())).join("\n").trim();
+        // userText: what the user typed, without Katashiro's "[<time> user]" header line (and host lines,
+        // and the "[katashiro] working tab: …" block, working-tab-decoupled §3.4).
+        const userText = text.split("\n").filter((l) => !/^\[.*\]$/.test(l.trim()) && !/^\[katashiro\] /.test(l)).join("\n").trim();
         const images = (p.prompt || []).filter((b) => b.type === "image").length;
         if (/^\/compact(\s|$)/.test(text) && this.compactResult !== "none") {
           if (this.openPrompts(p.sessionId).length) {

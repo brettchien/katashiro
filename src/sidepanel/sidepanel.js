@@ -1277,7 +1277,9 @@ messagesList.addEventListener("click", (e) => {
 // input box and the canvas's Send to agent / Send error (which compose their text in the canvas tab,
 // §3.7). `files` (optional): dropped text files, expanded after the text in what the agent
 // receives. Returns the agents it was enqueued to ([] or [its agent]).
-function postUserText(text, images, replyTo, files, pageAt) {
+// `tabBlock`: a Promise of the composer send's tab lookup (tabContextFor, or null); its [katashiro]
+// working tab block (takeTabContext) goes first in the prompt (working-tab-decoupled §3.4); not in the bubble.
+function postUserText(text, images, replyTo, files, pageAt, tabBlock = null) {
   images = images || [];
   files = files || [];
   if (!currentConv) return [];
@@ -1316,7 +1318,12 @@ function postUserText(text, images, replyTo, files, pageAt) {
   // user's past, not this new message: only a requeued prompt still waiting keeps it.
   const st = c.stateFor(conversationId);
   if (st && st.resendPending && !st.turnActive && !st.promptQueue.length) st.resendPending = false;
-  c.enqueue(framed, images, undefined, msgId);
+  // Its own session state, named: a deferred enqueue must not follow the panel to another conversation.
+  const target = st || c.cur;
+  enqueueInOrder(conversationId, tabBlock, (snap) => {
+    if (c.states.get(target && target.convId) !== target) return;
+    c.enqueue(ConvCore.withTabContext(framed, takeTabContext(target.convId, snap)), images, target, msgId);
+  });
   return [c];
 }
 
@@ -1369,7 +1376,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const sentTo = postUserText(msg.text, [], null);
   if (!sentTo.length) { sendResponse({ ok: false, error: "no agent in this conversation received it" }); return false; }
   // §4.3: the user is working in this canvas tab; the next send from the composer stays here.
-  if (sender.tab && Number.isInteger(sender.tab.id)) noteWorkingTab(cid, sender.tab.id).catch(() => {});
+  if (sender.tab && Number.isInteger(sender.tab.id)) noteWorkingTab(cid, sender.tab.id, { announce: "change" }).catch(() => {});
   // A canvas tab in another window posts here: it says so (P1b §4.8), or the user sees nothing happen.
   sendResponse({ ok: true, agent: sentTo.map((c) => c.name).join("、"), elsewhere: !!sender.tab && sender.tab.windowId !== panelWindowId });
   return false;
@@ -1440,7 +1447,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   canvasSubmitPending = true;
   const elsewhere = !!sender.tab && sender.tab.windowId !== panelWindowId;
   const tabId = sender.tab && Number.isInteger(sender.tab.id) ? sender.tab.id : null;
-  (tabId == null ? Promise.resolve() : noteWorkingTab(cid, tabId).catch(() => {})).then(() => {
+  (tabId == null ? Promise.resolve() : noteWorkingTab(cid, tabId, { announce: "change" }).catch(() => {})).then(() => {
     // Checked again: the user may have switched conversations or cleared the input meanwhile.
     const late = CanvasCore.submitInputRefusal({ isCurrent: isCurrent(), inputText: messageInput.value, busy: stagingPending > 0 });
     if (late) { sendResponse({ ok: false, ...late }); return; }

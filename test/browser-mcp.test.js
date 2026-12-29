@@ -4238,3 +4238,111 @@ test("loop tools work in a background conversation (they show nothing, take no t
     assert.equal(BrowserMcp.backgroundRefusal(n, {}), null, n);
   }
 });
+
+// --- working-tab-decoupled (ADR docs/adr/working-tab-decoupled.md §3.1, §3.5, §4) ---------------
+
+test("§3.1: on screen, a page tool acts on deps.pageTarget's tab by id, never activating it; a fallback is reported", async () => {
+  const used = [];
+  const asked = [];
+  const { deps: d, calls } = deps();
+  const working = { id: 55, windowId: 7, url: "https://work.example/a", active: false };
+  d.pageTarget = async (o) => { asked.push(o); return { tab: working, fallback: false }; };
+  d.onTabUsed = (id, o) => used.push([id, o || null]);
+  const r = await call(d, "katashiro.read_dom", {});
+  assert.equal(r.isError, undefined);
+  assert.equal(calls.executeScript[0].target.tabId, 55, "acts on the working tab");
+  assert.deepEqual(calls.tabsUpdate, [], "nothing activated");
+  assert.deepEqual(calls.query.filter((q) => q.active), [], "the active tab is not consulted");
+  assert.deepEqual(asked, [{ ownCanvas: false }]);
+  assert.deepEqual(used, [[55, null]]);
+  // a write to a working tab the user is not looking at is allowed (act mode on)
+  assert.equal((await call(d, "katashiro.click", { selector: "#go" })).isError, undefined);
+  assert.deepEqual(calls.tabsUpdate, []);
+  // the active-tab fallback: the host says so, and the 🔗 line follows from onTabUsed's flag
+  d.pageTarget = async () => ({ tab: { id: 42, windowId: 7, url: "https://t/", active: true }, fallback: true });
+  used.length = 0;
+  await call(d, "katashiro.get_text", {});
+  assert.deepEqual(used, [[42, { fallback: true, front: false }]]);
+  // act mode still gates writes, before any tab is resolved
+  d.actMode = false;
+  let resolved = false;
+  d.pageTarget = async () => { resolved = true; return { tab: working }; };
+  assert.equal((await call(d, "katashiro.click", { selector: "#go" })).isError, true);
+  assert.equal(resolved, false);
+  // no tab at all
+  d.actMode = true;
+  d.pageTarget = async () => ({ tab: null });
+  const none = await call(d, "katashiro.read_dom", {});
+  assert.equal(none.isError, true);
+  assert.match(none.content[0].text, /no active browser tab/);
+});
+
+test("§3.1: a working tab with no scriptable origin is refused as before; ownCanvas reaches the host", async () => {
+  const { deps: d } = deps();
+  const asked = [];
+  d.chrome.runtime = { getURL: (p) => `chrome-extension://kata/${p}` };
+  d.pageTarget = async (o) => { asked.push(o); return { tab: { id: 60, windowId: 7, url: "chrome-extension://kata/canvas.html?id=cv_000000000001", active: true } }; };
+  assert.match((await call(d, "katashiro.read_dom", {})).content[0].text, /canvas/);
+  const shot = await call(d, "katashiro.screenshot", {});
+  assert.equal(shot.content[0].type, "image");
+  assert.deepEqual(asked, [{ ownCanvas: false }, { ownCanvas: true }]);
+});
+
+test("§3.5: screenshot brings a working tab that is not in front forward, captures it and leaves it there", async () => {
+  const used = [];
+  const { deps: d, calls } = deps({ dataUrl: "data:image/jpeg;base64,QUJD" });
+  d.pageTarget = async () => ({ tab: { id: 55, windowId: 7, url: "https://work.example/a", active: false }, fallback: false });
+  d.onTabUsed = (id, o) => used.push([id, o || null]);
+  const res = await call(d, "katashiro.screenshot", {});
+  assert.equal(res.content[0].type, "image");
+  assert.deepEqual(calls.tabsUpdate, [{ tabId: 55, upd: { active: true } }], "activated, never switched back");
+  assert.equal(calls.captureVisibleTab.length, 1);
+  assert.equal(calls.captureVisibleTab[0].windowId, 7);
+  assert.deepEqual(used, [[55, { fallback: false, front: true }]]);
+  // already in front: no activation, no line
+  used.length = 0;
+  calls.tabsUpdate.length = 0;
+  d.pageTarget = async () => ({ tab: { id: 55, windowId: 7, url: "https://work.example/a", active: true } });
+  await call(d, "katashiro.screenshot", {});
+  assert.deepEqual(calls.tabsUpdate, []);
+  assert.deepEqual(used, [[55, null]]);
+  // a non-capturing tool never activates
+  d.pageTarget = async () => ({ tab: { id: 55, windowId: 7, url: "https://work.example/a", active: false } });
+  await call(d, "katashiro.snapshot", {});
+  assert.deepEqual(calls.tabsUpdate, []);
+});
+
+test("§4: wait_for polls from the extension, one short in-page check per tick, then snapshots; it times out", async () => {
+  const { deps: d, calls } = deps({ scriptResult: { ok: true, snapshotId: 3, title: "T", url: "u", tree: "- x" } });
+  const real = d.chrome.scripting.executeScript;
+  let checks = 0;
+  d.chrome.scripting.executeScript = async (inj) => {
+    if (inj.args && inj.args.length === 2 && inj.args[0] === "#ready") { calls.executeScript.push(inj); checks++; return [{ frameId: 0, result: checks >= 3 }]; }
+    return real(inj);
+  };
+  const t0 = Date.now();
+  const hit = await call(d, "katashiro.wait_for", { selector: "#ready" });
+  assert.equal(hit.isError, undefined);
+  assert.match(hit.content[0].text, /# snapshot [0-9]+/);
+  assert.equal(checks, 3, "checked until it held");
+  assert.ok(Date.now() - t0 >= 150, "ticks are timed by the extension");
+  // the injected check is synchronous: no in-page waiting
+  const fn = calls.executeScript.find((x) => x.args && x.args[0] === "#ready").func;
+  assert.equal(fn.constructor.name, "Function");
+  // never holds: times out with the reason
+  d.chrome.scripting.executeScript = async () => [{ frameId: 0, result: false }];
+  const late = await call(d, "katashiro.wait_for", { text: "Done", timeout: 250 });
+  assert.equal(late.isError, true);
+  assert.match(late.content[0].text, /timed out waiting for text "Done"/);
+});
+
+test("tool descriptions: page tools name the working tab; switch_tab / tabs say not to switch needlessly", () => {
+  const T = BrowserMcp.TOOLS;
+  for (const n of ["katashiro.click", "katashiro.snapshot", "katashiro.read_dom", "katashiro.screenshot", "katashiro.wait_for"]) {
+    assert.match(T[n].description, /working tab/, n);
+    assert.doesNotMatch(T[n].description, /the active tab/, n);
+  }
+  assert.match(T["katashiro.switch_tab"].description, /do not switch unless the user asks/);
+  assert.match(T["katashiro.switch_tab"].description, /\/tab/);
+  assert.match(T["katashiro.tabs"].description, /\[katashiro\] working tab/);
+});

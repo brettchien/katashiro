@@ -330,6 +330,21 @@ test("pickWorkingTab: same id + same origin, else the exact URL (ids are reused 
   assert.equal(T.pickWorkingTab({ saved: { id: 1 }, tabs }), null);
 });
 
+test("pickWorkingTab: saved in this browser session, the tab by id wherever it navigated; closed → none, never another tab (review #243)", () => {
+  const S = "sess-1";
+  const tabs = [web(1, "https://docs.github.com/en/pulls"), web(2, "https://mail.example/", { active: true }), web(3, "https://github.com/o/r")];
+  const saved = { id: 1, url: "https://github.com/o/r", session: S };
+  // the agent followed a link / an SSO redirect to another origin: still the same tab
+  assert.equal(T.pickWorkingTab({ saved, tabs, session: S }).id, 1);
+  // closed: none — not the other tab that happens to show the saved URL (no rebinding)
+  assert.equal(T.pickWorkingTab({ saved: { ...saved, id: 9 }, tabs, session: S }), null);
+  // an earlier session (browser restarted, ids reused): the origin / exact-URL check as before
+  assert.equal(T.pickWorkingTab({ saved, tabs, session: "sess-2" }).id, 3);
+  assert.equal(T.pickWorkingTab({ saved: { id: 1, url: "https://github.com/o/r" }, tabs, session: S }).id, 3);
+  // no token available here: the same cross-session check
+  assert.equal(T.pickWorkingTab({ saved, tabs }).id, 3);
+});
+
 test("planGroupSwitch (Q5): never collapses a group; expands the new one; activate step moves off another conversation's group", () => {
   const tabs = [
     web(1, "https://old.example/", { groupId: 10, active: true, lastAccessed: 50 }),
@@ -394,4 +409,38 @@ test("requestConvOpen: leaves the request for a loading panel, sends it, returns
   noSession.runtime.sendMessage = async (m) => { sent.push(m); return { ok: false, error: "x" }; };
   assert.deepEqual(await T.requestConvOpen(noSession, opts), { ok: false, error: "x" });
   assert.equal(sent.length, 1);
+});
+
+// working-tab-decoupled §3.1: the conversation on screen acts on its working tab by id.
+test("pageToolTarget: the working tab in the panel's window, else the active tab (a fallback that becomes the working tab)", () => {
+  const GALLERY = "chrome-extension://abc/canvas-gallery.html";
+  const page = tab({ id: 5, windowId: 7, url: "https://work.example/a" });
+  const front = tab({ id: 6, windowId: 7, url: "https://mail.example/", active: true });
+  const at = (o) => T.pageToolTarget({ panelWindowId: 7, ...o });
+  // the working tab wins, not activated, no fallback — even with another tab in front
+  assert.deepEqual(at({ working: page, active: front }), { tab: page, fallback: false });
+  // none yet: the active tab, which then becomes the working tab
+  assert.deepEqual(at({ working: null, active: front }), { tab: front, fallback: true });
+  // the working tab IS the active tab: no fallback to announce
+  assert.deepEqual(at({ working: front, active: front }), { tab: front, fallback: false });
+  // in another window: the panel's active tab
+  assert.deepEqual(at({ working: tab({ id: 5, windowId: 8, url: "https://w/" }), active: front }), { tab: front, fallback: true });
+  // not scriptable (navigated to chrome://, blank): still the working tab — the dispatch refuses
+  // there; never fall through to the tab in front (a write would land on the user's page)
+  const settings = tab({ id: 5, windowId: 7, url: "chrome://settings/" });
+  assert.deepEqual(at({ working: settings, active: front }), { tab: settings, fallback: false });
+  const blank = tab({ id: 5, windowId: 7, url: "" });
+  assert.deepEqual(at({ working: blank, active: front }), { tab: blank, fallback: false });
+  // our canvas / gallery tab: the target for every tool (screenshot may look at it; a DOM tool is refused there)
+  const cv = canvas({ windowId: 7 });
+  assert.deepEqual(at({ working: cv, active: front }), { tab: cv, fallback: false });
+  const gal = tab({ id: 11, url: GALLERY });
+  assert.deepEqual(at({ working: gal, active: front }), { tab: gal, fallback: false });
+  // a compare tab as the working tab: still the target (screenshot may look at it); never the user's tab
+  const cmp = canvas({ url: `${BASE}?id=cv_1&view=agent` });
+  assert.deepEqual(at({ working: cmp, active: front }), { tab: cmp, fallback: false });
+  // nothing in front either
+  assert.deepEqual(at({ working: null, active: null }), { tab: null, fallback: false });
+  // unknown panel window: the working tab still counts
+  assert.deepEqual(T.pageToolTarget({ working: page, active: front }), { tab: page, fallback: false });
 });

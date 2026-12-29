@@ -134,7 +134,7 @@ Details: [docs/tools.md → Act mode](docs/tools.md#act-mode--writes-are-off-by-
 | --- | --- |
 | `sidePanel` | The chat lives in Chrome's side panel. |
 | `storage`, `unlimitedStorage` | Settings (synced), chat history, sessions, and canvases with their versions and images (local; canvases have their own 200 MB budget). |
-| `scripting`, `<all_urls>` | Page tools read and act on the active tab. Writes still need act mode. |
+| `scripting`, `<all_urls>` | Page tools read and act on the conversation's working tab (by default the tab you were on). Writes still need act mode. |
 | `tabs`, `tabGroups` | Tab tools, and one tab group per conversation for its canvases and working tabs. |
 | `contextMenus` | **💬 Ask agent** in the right-click menu of a web page: asks about the selection or the element right-clicked (nothing is sent until you press Enter). A small content script remembers the last element you right-clicked; it sends nothing anywhere. |
 | `notifications` | `katashiro.notify`, and alerts from a conversation you are not looking at: a question waits for you, or a reply finished or failed. |

@@ -333,6 +333,80 @@
     return t ? `${lines}\n\n${t}` : lines;
   }
 
+  // --- the working tab, told to the agent and shown to the user (working-tab-decoupled §3.4) -------
+
+  const TAB_TITLE_MAX = 80;
+  const TAB_URL_MAX = 200;
+  const CANVAS_ID_RE = /^cv_[0-9a-f]{12}$/;
+  const capText = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+  /** A tab title for the agent or the 🔗 line: one line, ≤ 80 chars. */
+  function tabContextTitle(title) {
+    const t = String(title == null ? "" : title).replace(/\s+/g, " ").trim();
+    return capText(t || "(untitled)", TAB_TITLE_MAX);
+  }
+
+  /**
+   * A tab URL safe to send: no credentials, no query, no fragment (tokens ride there), ≤ 200 chars.
+   * One query kept: Katashiro's own canvas tab `canvas.html?id=cv_…` (the canvas id, never a secret).
+   */
+  function tabContextUrl(url) {
+    const raw = String(url == null ? "" : url);
+    let u;
+    try { u = new URL(raw); } catch (_) { return capText(raw.split(/[?#]/)[0], TAB_URL_MAX); }
+    u.username = "";
+    u.password = "";
+    const id = u.searchParams.get("id");
+    const keep = u.protocol === "chrome-extension:" && u.pathname === "/canvas.html" && CANVAS_ID_RE.test(id || "") && [...u.searchParams.keys()].length === 1;
+    u.search = keep ? `?id=${id}` : "";
+    u.hash = "";
+    return capText(u.href, TAB_URL_MAX);
+  }
+
+  /** What identifies a tab for "changed since the last prompt": id, URL and title. */
+  function tabContextKey(tab) {
+    if (!tab) return null;
+    return JSON.stringify([tab.id, tab.url || tab.pendingUrl || "", tab.title || ""]);
+  }
+
+  /**
+   * §3.4 "Sent": the text block that goes before the user's text at a send, or null. `working` = the
+   * conversation's working tab (null: nothing to say), `viewing` = the active tab of the panel's
+   * window, `lastSent` = tabContextKey of the working tab the last prompt carried (memory only).
+   * Written when the working tab changed since then, or the user is looking at another tab.
+   */
+  function tabContextBlock({ working, viewing = null, lastSent = null } = {}) {
+    if (!working) return null;
+    const differs = !!viewing && viewing.id !== working.id;
+    if (!differs && tabContextKey(working) === lastSent) return null;
+    const line = (label, t) => `[katashiro] ${label}: ${JSON.stringify(tabContextTitle(t.title))} ${tabContextUrl(t.url || t.pendingUrl)}`;
+    const lines = [line("working tab", working)];
+    if (differs) lines.push(line("user is viewing", viewing));
+    return lines.join("\n");
+  }
+
+  /** The prompt text with the tab block first (null block → the text as it is). */
+  function withTabContext(text, block) {
+    const t = text == null ? "" : String(text);
+    if (!block) return t;
+    return t ? `${block}\n\n${t}` : block;
+  }
+
+  /**
+   * §3.4 "Shown" / §3.5: the 🔗 system line. `screenshot`: the screenshot brought it to the front.
+   * Katashiro's own canvas tab says 畫布 instead of an extension URL.
+   */
+  function workingTabLine(tab, { screenshot = false } = {}) {
+    const title = tabContextTitle(tab && tab.title);
+    let where = "";
+    try {
+      const u = new URL((tab && (tab.url || tab.pendingUrl)) || "");
+      where = u.protocol === "chrome-extension:" ? "Katashiro 畫布" : capText(`${u.host}${u.pathname}`, 60);
+    } catch (_) { /* no URL yet */ }
+    const head = screenshot ? "🔗 截圖：切到 working tab：" : "🔗 working tab：";
+    return where ? `${head}${title} — ${where}` : `${head}${title}`;
+  }
+
   // --- the open set -------------------------------------------------------------------------------
 
   const isWindowId = (w) => /^\d+$/.test(String(w));
@@ -1046,6 +1120,7 @@
     autoTitle, displayTitle, firstUserTitle, titleAfterUserMessage, renamedEntry, tabTime, shouldWriteIndexTime,
     archiveBlocked, promptFailureText, isPoolBusyReply, tabMark, backgroundTabRefusal,
     BG_NO_TAB_TEXT, BG_NOT_OWN_TEXT, BG_USER_ON_TAB_TEXT, BG_USER_IN_GROUP_TEXT, needsReconnectHint, withReconnectHint, RESEND_HINT, withResendHint, canvasMoveLine, withCanvasMoveNotes,
+    TAB_TITLE_MAX, TAB_URL_MAX, tabContextTitle, tabContextUrl, tabContextKey, tabContextBlock, withTabContext, workingTabLine,
     QUICK_RECONNECT_MS, POOL_TTL_MS, continuesRun, lastReplyAt, reconnectHintDecision,
     liveOpenIds, windowHolding, withOpened, withClosed, planAdoption,
     planIdFixes, indexFieldsFor, planMigration, galleryRows, createConvStore,

@@ -461,11 +461,16 @@ async function forgetCanvasGroupId(conv) {
 
 // §4.3: the agent of conversation `convId` acted on `tabId` (opened it, with o.opened). → false when
 // the tab could not be recorded (or, opened, could not join the group), else true.
-async function noteWorkingTab(convId, tabId, { opened = false } = {}) {
+// working-tab-decoupled §3.4: a 🔗 line is shown when the working tab changes by a user act
+// (`announce`: "change" for 💬 / a canvas push, "always" for /tab) or a page tool's fallback to the
+// tab in front (o.fallback); o.front = the screenshot brought it forward (§3.5). The agent's own
+// new_tab / switch_tab write no line: its tool line says so.
+async function noteWorkingTab(convId, tabId, { opened = false, fallback = false, front = false, announce = null } = {}) {
   const conv = convs.get(convId);
   if (!conv || !Number.isInteger(tabId)) return false;
   const tab = await getTab(tabId);
   if (!tab) return false;
+  const changed = !conv.workingTab || conv.workingTab.id !== tab.id;
   // §4.1: an agent-opened tab joins the conversation's group (a tab the user opened never does).
   // A conversation not on screen works in that group: if the user collapsed it by hand, expand it —
   // Chrome freezes the pages of a collapsed group (Q8, §5.2).
@@ -475,10 +480,70 @@ async function noteWorkingTab(convId, tabId, { opened = false } = {}) {
     grouped = gid != null;
     if (grouped && convId !== conversationId) await expandGroup(gid);
   }
-  conv.workingTab = { id: tab.id, url: tab.url || tab.pendingUrl || "", at: Date.now() };
+  const session = await tabSession();
+  conv.workingTab = { id: tab.id, url: tab.url || tab.pendingUrl || "", at: Date.now(), ...(session ? { session } : {}) };
   saveConv(conv);
+  if (front) appendWorkingTabLine(convId, tab, { screenshot: true });
+  else if (announce === "always" || ((fallback || announce === "change") && changed)) appendWorkingTabLine(convId, tab);
   return grouped;
 }
+
+// §3.4: the 🔗 line in conversation `convId` (memory only, like other system lines). A click brings
+// that tab forward; it does not change the working tab.
+function appendWorkingTabLine(convId, tab, { screenshot = false } = {}) {
+  const conv = convs.get(convId);
+  if (!conv) return;
+  const inner = inConv(conv, () => appendSystemMessage(ConvCore.workingTabLine(tab, { screenshot })));
+  if (!inner) return;
+  inner.classList.add("working-tab-line");
+  inner.title = "點一下切到這個分頁";
+  inner.setAttribute("role", "button");
+  inner.tabIndex = 0;
+  const page = { tabId: tab.id, url: tab.url || tab.pendingUrl || "" };
+  const go = () => activatePageTab(page, convId);
+  inner.addEventListener("click", go);
+  inner.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+}
+
+// The active tab of the panel's window (the tab the user is viewing), or null.
+async function panelActiveTab() {
+  const q = typeof panelWindowId === "number" ? { active: true, windowId: panelWindowId } : { active: true, lastFocusedWindow: true };
+  try { return (await chrome.tabs.query(q))[0] || null; } catch (_) { return null; }
+}
+
+// working-tab-decoupled §3.1: the tab a page tool of the conversation ON SCREEN acts on — its
+// working tab by id when it is in this window (the dispatch refuses one the tool cannot run on),
+// else the active tab, which the tool's onTabUsed then makes the working tab. → { tab, fallback }
+async function pageTargetFor(convId) {
+  const [working, active] = await Promise.all([resolveWorkingTab(convId), panelActiveTab()]);
+  const r = CanvasTabs.pageToolTarget({
+    working, active, panelWindowId: typeof panelWindowId === "number" ? panelWindowId : null,
+  });
+  // A working tab not in front may sit in a group the user collapsed: Chrome freezes those pages
+  // (as for Q8, §5.2), so expand it — nothing is moved or activated.
+  if (r.tab && !r.tab.active && CanvasTabs.groupOf(r.tab) !== CanvasTabs.TAB_GROUP_NONE) await expandGroup(r.tab.groupId);
+  return r;
+}
+
+// §3.4 "Sent": the working tab the last prompt of each conversation carried (ConvCore.tabContextKey),
+// memory only — a panel reload sends the block again once.
+const tabContextSent = new Map();
+// At a user send: the working tab and the tab in front, looked up (async) → { working, viewing }.
+async function tabContextFor(convId) {
+  const [working, viewing] = await Promise.all([resolveWorkingTab(convId), panelActiveTab()]);
+  return { working, viewing };
+}
+// …and, right when that prompt is queued (in order, enqueueInOrder), the [katashiro] working tab
+// block for it or null (nothing changed and the user is viewing it), recorded as sent only then: a
+// send that never reached the queue leaves it unsent (review #243 F2: Orca).
+function takeTabContext(convId, snap) {
+  if (!snap) return null;
+  const block = ConvCore.tabContextBlock({ working: snap.working, viewing: snap.viewing, lastSent: tabContextSent.get(convId) || null });
+  if (block) tabContextSent.set(convId, ConvCore.tabContextKey(snap.working));
+  return block;
+}
+// A queue dropped unsent (Conn.dropQueued) may have held the block: send it again next time.
+function forgetTabContext(convId) { tabContextSent.delete(convId); }
 
 // Q8 (§5.2) safeguard: Katashiro never collapses a conversation's group (Q5), but the user may do
 // so by hand, and Chrome freezes the pages of a collapsed tab group (a freezing vote per tab) — a
@@ -492,13 +557,33 @@ async function expandGroup(gid) {
   } catch (_) { /* gone: the tab check already decided */ }
 }
 
-// §4.3: the working tab, re-validated (same id + origin, else the exact URL), or null.
+// §4.3: the working tab, re-validated (CanvasTabs.pickWorkingTab: by id in this browser session;
+// across a restart, same id + origin, else the exact URL), or null.
 async function resolveWorkingTab(convId) {
   const conv = convs.get(convId);
   if (!conv || !conv.workingTab) return null;
   let tabs = [];
   try { tabs = await chrome.tabs.query({}); } catch (_) { return null; }
-  return CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs });
+  return CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs, session: await tabSession() });
+}
+
+// The browser session a saved working tab id belongs to (pickWorkingTab): a random token in
+// storage.session, which lives until the browser quits (tab ids are reused after a restart) — or the
+// extension reloads, where the saved tab then gets the cross-session origin / URL check. Shared by
+// the panels of every window (read back after the write, so two panels starting together agree).
+let tabSessionPromise = null;
+function tabSession() {
+  if (!tabSessionPromise) tabSessionPromise = (async () => {
+    const key = "katashiro.tabSession";
+    try {
+      const got = await chrome.storage.session.get(key);
+      if (got && typeof got[key] === "string") return got[key];
+      await chrome.storage.session.set({ [key]: crypto.randomUUID() });
+      const back = await chrome.storage.session.get(key);
+      return back && typeof back[key] === "string" ? back[key] : null;
+    } catch (_) { return null; }
+  })();
+  return tabSessionPromise;
 }
 
 // P2 Q8 (§5): the tab a conversation NOT on screen may act on — the one it names (switch_tab,
@@ -518,13 +603,52 @@ async function backgroundTabFor(convId, { tabId = null, write = false } = {}) {
   return { tab };
 }
 
-// Q6 (§4.3): the user pressed send. If the conversation has a working tab in this window and it is
-// not the active tab, activate it now — at the send, never during the turn.
-async function switchToWorkingTab(convId) {
-  if (typeof panelWindowId !== "number") return;
-  const t = await resolveWorkingTab(convId);
-  if (!t || t.windowId !== panelWindowId || t.active) return;
-  try { await chrome.tabs.update(t.id, { active: true }); } catch (_) { /* closed meanwhile, or being dragged */ }
+// Q6 (multi-conversation §4.3, "switch to the working tab when the user sends") was removed by
+// working-tab-decoupled §3.2: page tools act on the working tab by id, so nothing is pulled forward.
+
+// --- /tab (working-tab-decoupled §3.3): the user picks the working tab --------------------------
+// `/tab` = the active tab of the panel's window; `/tab <words>` = a pick menu (the ⚡ menu's UI) of
+// this window's matching tabs. No agent turn; works while a reply runs (the next tool call uses it).
+// A tab in another open conversation's group, or one the agent cannot act on, is refused with why.
+// { [groupId]: title } of the other open conversations' groups (Q8: their tabs are theirs).
+async function otherGroupOwners(convId) {
+  const owners = {};
+  for (const id of convs.keys()) {
+    if (id === convId) continue;
+    const gid = await storedGroupIdOnly(id).catch(() => null);
+    if (gid != null) owners[gid] = canvasGroupTitle(id);
+  }
+  return owners;
+}
+
+async function tabCommandPlan(convId, arg) {
+  if (typeof panelWindowId !== "number") return { refuse: CommandCore.TAB_TEXT.noActive };
+  let tabs = [];
+  try { tabs = await chrome.tabs.query({ windowId: panelWindowId }); } catch (_) { /* none */ }
+  return CommandCore.planTabCommand({ arg, tabs, canvasBase: canvasBase(), groupOwners: await otherGroupOwners(convId) });
+}
+
+// Typed /tab [words] for the conversation on screen. → true (the composer text is consumed).
+function runTabCommand(arg) {
+  const cid = conversationId;
+  if (!currentConv || !cid) { showComposerHint(CommandCore.TAB_TEXT.noConversation); return false; }
+  clearComposerHint();
+  tabCommandPlan(cid, arg).then((plan) => {
+    if (conversationId !== cid) return;                  // switched meanwhile: the user moved on
+    if (plan.refuse) { appendSystemMessage(plan.refuse); return; }
+    if (plan.pick) { setWorkingTabByUser(cid, plan.pick.id); return; }
+    openTabPickMenu(cid, plan.menu);
+  }).catch((e) => console.warn("katashiro: /tab failed:", e));
+  return true;
+}
+
+// The pick menu's choice, or /tab itself: checked again (the tab may have closed or moved into
+// another conversation's group meanwhile), then made the working tab, with its 🔗 line.
+async function setWorkingTabByUser(convId, tabId) {
+  const tab = await getTab(tabId);
+  const why = CommandCore.tabRefusal({ tab, canvasBase: canvasBase(), groupOwners: await otherGroupOwners(convId) });
+  if (why) { inConv(convs.get(convId), () => appendSystemMessage(why)); return false; }
+  return noteWorkingTab(convId, tab.id, { announce: "always" });
 }
 
 // §4.4: conv.groupTabs follows the group (debounced). A conversation with no known group (after a
@@ -590,7 +714,7 @@ function applyGroupSwitch() {
     const groupId = await storedCanvasGroupId(cur);
     const others = await CanvasTabs.otherGroupIds([...convs.keys()], cur, storedGroupIdOnly);
     const conv = convs.get(cur);
-    const working = conv && conv.workingTab ? CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs }) : null;
+    const working = conv && conv.workingTab ? CanvasTabs.pickWorkingTab({ saved: conv.workingTab, tabs, session: await tabSession() }) : null;
     const plan = CanvasTabs.planGroupSwitch({ tabs, groupId, otherGroupIds: others, workingTabId: working ? working.id : null });
     if (cur !== conversationId) return;                  // switched again meanwhile: the next run decides
     if (plan.activate != null) await chrome.tabs.update(plan.activate, { active: true });
