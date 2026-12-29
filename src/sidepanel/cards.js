@@ -37,6 +37,7 @@ function clearComposerHint() {
 
 // `keep`: the entry to keep selected if it is still listed (a refresh while the user moves through it).
 function openCmdMenu(via, query = "", keep = null) {
+  tabPickerGen++;                                        // a /tab picker still looking up its tabs does not replace this menu
   const replying = onScreenReplying();
   const items = CommandCore.menuItems({ replying, query });
   if (!items.length) { closeCmdMenu(); return; }
@@ -72,7 +73,8 @@ function renderCmdMenu() {
     const key = document.createElement("span");
     key.className = "cmd-item-key";
     key.textContent = c.key;
-    b.append(label, desc, key);
+    b.append(label, desc);
+    if (c.key) b.append(key);                            // picker rows past the ninth have no digit key
     b.addEventListener("mousedown", (e) => e.preventDefault());   // the composer keeps the focus
     b.addEventListener("click", () => runCmdMenuItem(c.id));
     return b;
