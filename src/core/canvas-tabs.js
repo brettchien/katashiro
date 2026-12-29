@@ -351,6 +351,29 @@
     return list.find((t) => t && urlOf(t) === saved.url) || null;
   }
 
+  // A page tool can run on it: an http(s) page (chrome://, file://, blank and extension pages have
+  // no scriptable origin, browser-mcp.js pageOrigin).
+  const scriptable = (t) => /^https?:/i.test(urlOf(t));
+
+  /**
+   * working-tab-decoupled §3.1: the tab a page tool of the conversation ON SCREEN acts on.
+   * `working` = its working tab, re-validated (pickWorkingTab), or null; `active` = the active tab of
+   * the panel's window, or null; `ownCanvasTool` = the tool may look at Katashiro's own canvas or
+   * gallery tab (screenshot); `canvasBase` / `galleryBase` = chrome.runtime.getURL of canvas.html /
+   * canvas-gallery.html. The working tab wins when it is in the panel's window and scriptable (or our
+   * canvas / gallery tab, for an ownCanvas tool); else the active tab, and `fallback` says it then
+   * becomes the working tab (true only when it is not already the working tab).
+   * → { tab: tab | null, fallback }
+   */
+  function pageToolTarget({ working, active, panelWindowId = null, ownCanvasTool = false, canvasBase = "", galleryBase = "" } = {}) {
+    if (working && (!Number.isInteger(panelWindowId) || working.windowId === panelWindowId)) {
+      const own = ownCanvasTool && (classifyTab(working, canvasBase) === "canvas" || isGalleryTab(working, galleryBase));
+      if (scriptable(working) || own) return { tab: working, fallback: false };
+    }
+    if (!active) return { tab: null, fallback: false };
+    return { tab: active, fallback: !working || working.id !== active.id };
+  }
+
   /**
    * Q5 (§4.2): the panel switches conversation. No group is collapsed: a conversation's group stays
    * while the conversation is in the panel's tab strip (archive closes it, §4.5). `tabs` = the
@@ -393,5 +416,5 @@
     return { close, keep, needNewTab };
   }
 
-  return { GROUP_TITLE, GROUP_COLOR, KEPT_GROUP_COLOR, restorableUrl, groupTabUrls, otherGroupIds, planGroupRestore, pickWorkingTab, planGroupSwitch, planArchiveClose, TAB_GROUP_NONE, SPLIT_NONE, groupOf, inSplit, classifyTab, planCanvasGroup, adoptableGroupId, adjacentIndex, splitBlocker, planBeside, planRestore, compareTabUrl, isCompareTabFor, compareTabsFor, planCompare, compareTabProps, canvasTabUrl, pickCanvasTab, isGalleryTab, galleryUrl, openGalleryTab, requestConvOpen };
+  return { GROUP_TITLE, GROUP_COLOR, KEPT_GROUP_COLOR, restorableUrl, groupTabUrls, otherGroupIds, planGroupRestore, pickWorkingTab, pageToolTarget, planGroupSwitch, planArchiveClose, TAB_GROUP_NONE, SPLIT_NONE, groupOf, inSplit, classifyTab, planCanvasGroup, adoptableGroupId, adjacentIndex, splitBlocker, planBeside, planRestore, compareTabUrl, isCompareTabFor, compareTabsFor, planCompare, compareTabProps, canvasTabUrl, pickCanvasTab, isGalleryTab, galleryUrl, openGalleryTab, requestConvOpen };
 });

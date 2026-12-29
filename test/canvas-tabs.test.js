@@ -395,3 +395,34 @@ test("requestConvOpen: leaves the request for a loading panel, sends it, returns
   assert.deepEqual(await T.requestConvOpen(noSession, opts), { ok: false, error: "x" });
   assert.equal(sent.length, 1);
 });
+
+// working-tab-decoupled §3.1: the conversation on screen acts on its working tab by id.
+test("pageToolTarget: the working tab in the panel's window, else the active tab (a fallback that becomes the working tab)", () => {
+  const GALLERY = "chrome-extension://abc/canvas-gallery.html";
+  const page = tab({ id: 5, windowId: 7, url: "https://work.example/a" });
+  const front = tab({ id: 6, windowId: 7, url: "https://mail.example/", active: true });
+  const at = (o) => T.pageToolTarget({ panelWindowId: 7, canvasBase: BASE, galleryBase: GALLERY, ...o });
+  // the working tab wins, not activated, no fallback — even with another tab in front
+  assert.deepEqual(at({ working: page, active: front }), { tab: page, fallback: false });
+  // none yet: the active tab, which then becomes the working tab
+  assert.deepEqual(at({ working: null, active: front }), { tab: front, fallback: true });
+  // the working tab IS the active tab: no fallback to announce
+  assert.deepEqual(at({ working: front, active: front }), { tab: front, fallback: false });
+  // in another window: the panel's active tab
+  assert.deepEqual(at({ working: tab({ id: 5, windowId: 8, url: "https://w/" }), active: front }), { tab: front, fallback: true });
+  // not scriptable (navigated to chrome://, blank): the active tab
+  assert.deepEqual(at({ working: tab({ id: 5, url: "chrome://settings/" }), active: front }), { tab: front, fallback: true });
+  assert.deepEqual(at({ working: tab({ id: 5, url: "" }), active: front }), { tab: front, fallback: true });
+  // our canvas / gallery tab: only for an ownCanvas tool (screenshot)
+  const cv = canvas({ windowId: 7 });
+  assert.deepEqual(at({ working: cv, active: front, ownCanvasTool: true }), { tab: cv, fallback: false });
+  assert.deepEqual(at({ working: cv, active: front }), { tab: front, fallback: true });
+  const gal = tab({ id: 11, url: GALLERY });
+  assert.deepEqual(at({ working: gal, active: front, ownCanvasTool: true }), { tab: gal, fallback: false });
+  // a compare tab is never ours to capture as the working tab
+  assert.deepEqual(at({ working: canvas({ url: `${BASE}?id=cv_1&view=agent` }), active: front, ownCanvasTool: true }), { tab: front, fallback: true });
+  // nothing in front either
+  assert.deepEqual(at({ working: null, active: null }), { tab: null, fallback: false });
+  // unknown panel window: the working tab still counts
+  assert.deepEqual(T.pageToolTarget({ working: page, active: front }), { tab: page, fallback: false });
+});

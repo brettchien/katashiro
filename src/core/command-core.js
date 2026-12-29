@@ -1,6 +1,7 @@
 // command-core.js — the pure half of the side panel's ⚡ command menu (Cancel / Reset session /
 // Compact context / Switch model) and of typed commands (`/cancel`, `/reset`, `/compact [what to
-// keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR docs/adr/loop.md).
+// keep]`, `/models`, `/model set <N|name>`, and Katashiro's own `/loop`, ADR docs/adr/loop.md, and
+// `/tab [words]`, ADR docs/adr/working-tab-decoupled.md §3.3).
 //
 // Why raw commands: the OpenAB gateway answers a slash command itself only when the prompt text is
 // exactly the command (openab-core gateway.rs: `prompt.trim() == "/reset"`, handle_config_command).
@@ -127,7 +128,7 @@
    * Is the composer's raw text (NOT trimmed — a leading space makes it a message) a command?
    * Detection: the first token is "/" + a letter. → null (send it as a message) |
    * { id: "cancel" | "reset" | "model" } | { id: "model-set", arg } | { id: "compact", arg } |
-   * { id: "loop", arg } | { id: "unknown", name }.
+   * { id: "loop", arg } | { id: "tab", arg } | { id: "unknown", name }.
    * Anything starting like a command but not one of ours — /help, /agents, /clear, /tmp foo,
    * /etc/hosts — is "unknown": the panel keeps the text and says there is no such command.
    */
@@ -145,6 +146,8 @@
     // /loop (ADR docs/adr/loop.md): Katashiro's own, never sent to the gateway; the rest of the raw
     // text (line breaks kept) is parsed by LoopCore.parseArgs.
     if (head === "/loop") return { id: "loop", arg: s.trim().slice(parts[0].length).trim() };
+    // /tab [words] (working-tab-decoupled §3.3): Katashiro's own, never sent; the words pick a tab.
+    if (head === "/tab") return { id: "tab", arg: rest.join(" ") };
     if (head === "/model") {
       if (!rest.length || (rest.length === 1 && rest[0].toLowerCase() === "list")) return { id: "model" };
       if (rest[0].toLowerCase() === "set") {
@@ -162,6 +165,7 @@
   function blocker(id, { connected = true, replying = false, staged = 0, quoted = false, running = false } = {}) {
     if (id === "unknown") return TEXT.noSuchCommand;
     if (id === "cancel") return replying ? null : TEXT.nothingToStop;
+    if (id === "tab") return null;                       // Katashiro-side, mid-reply too; staged attachments wait for the next send
     if (staged > 0) return TEXT.pendingAttachments;
     if (quoted) return TEXT.pendingQuote;
     if (id === "loop") return null;                      // Katashiro-side: no agent needed to set or stop one
@@ -321,6 +325,92 @@
     return `${TEXT.compactNotRun(name)}: ${said.length > 200 ? `${said.slice(0, 199)}…` : said}`;
   }
 
+  // --- /tab: the user picks the working tab (ADR docs/adr/working-tab-decoupled.md §3.3) ----------
+
+  const TAB_MENU_MAX = 9;                                // keys 1–9 pick from the menu
+  const TAB_TEXT = Object.freeze({
+    gone: "找不到這個分頁（可能已經關閉），working tab 沒有改變。",
+    noActive: "這個視窗沒有作用中的分頁，working tab 沒有改變。",
+    blank: "這是空白分頁，沒有內容可以讓 agent 操作：先打開一個網頁，再打 /tab。",
+    chromePage: "這是 Chrome 的內建頁面（chrome:// 之類），agent 不能讀也不能操作：切到一般網頁再打 /tab。",
+    filePage: "這是本機檔案（file://），agent 不能讀也不能操作：切到一般網頁再打 /tab。",
+    otherExtension: "這是其他擴充功能的頁面，agent 不能讀也不能操作：切到一般網頁再打 /tab。",
+    ownPage: "這個 Katashiro 頁面不能當 working tab（只有畫布分頁可以）：切到網頁或畫布再打 /tab。",
+    otherConversation: (title) => `這個分頁屬於另一段對話「${title}」：agent 只在那段對話裡用它。要在這裡用，先把分頁拖出那個群組。`,
+    noMatch: (q) => `這個視窗沒有標題或網址符合「${q}」的分頁，working tab 沒有改變。`,
+    noConversation: "目前沒有開著的對話，/tab 沒有對象。",
+  });
+
+  const tabUrl = (t) => (t && (t.url || t.pendingUrl)) || "";
+
+  /**
+   * Why `tab` cannot be the conversation's working tab, or null. An http(s) page or Katashiro's own
+   * canvas tab (`canvasBase?id=…`, never a compare tab) may be; a tab in another open conversation's
+   * group may not (Q8 would refuse it there). `groupOwners`: { [groupId]: title } of the OTHER open
+   * conversations' groups.
+   */
+  function tabRefusal({ tab, canvasBase = "", groupOwners = {} } = {}) {
+    if (!tab) return TAB_TEXT.gone;
+    const owner = tab.groupId != null && tab.groupId !== -1 ? (groupOwners || {})[tab.groupId] : undefined;
+    if (owner != null) return TAB_TEXT.otherConversation(owner || "（未命名）");
+    const url = tabUrl(tab);
+    if (/^https?:/i.test(url)) return null;
+    if (canvasBase && url.startsWith(`${canvasBase}?`)) {
+      let p = null;
+      try { p = new URL(url).searchParams; } catch (_) { /* refused below */ }
+      if (p && p.get("id") && !p.get("view")) return null;
+    }
+    if (!url || /^about:blank\b/i.test(url) || /^chrome:\/\/(newtab|new-tab-page)\b/i.test(url)) return TAB_TEXT.blank;
+    if (/^file:/i.test(url)) return TAB_TEXT.filePage;
+    if (/^chrome-extension:/i.test(url)) {
+      let ours = false;
+      try { ours = !!canvasBase && new URL(url).host === new URL(canvasBase).host; } catch (_) { /* not ours */ }
+      return ours ? TAB_TEXT.ownPage : TAB_TEXT.otherExtension;
+    }
+    return TAB_TEXT.chromePage;
+  }
+
+  /** The panel window's tabs whose title or URL holds every word of `query` (case-insensitive), in tab order. */
+  function tabMatches(tabs, query) {
+    const words = String(query == null ? "" : query).toLowerCase().split(/\s+/).filter(Boolean);
+    const list = (tabs || []).filter(Boolean).slice().sort((a, b) => (a.index || 0) - (b.index || 0));
+    if (!words.length) return list;
+    return list.filter((t) => { const hay = `${t.title || ""} ${tabUrl(t)}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+  }
+
+  /** One /tab pick-menu entry (the ⚡ menu's shape): title, where it is, key 1–9. */
+  function tabMenuItem(tab, i) {
+    const title = String(tab.title || "").replace(/\s+/g, " ").trim() || "(untitled)";
+    let desc = "";
+    try {
+      const u = new URL(tabUrl(tab));
+      desc = u.protocol === "chrome-extension:" ? "Katashiro 畫布" : `${u.host}${u.pathname}`;
+    } catch (_) { /* no URL */ }
+    const cap = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+    return { id: `tab:${tab.id}`, tabId: tab.id, label: cap(title, 60), desc: cap(desc, 60), key: i < TAB_MENU_MAX ? String(i + 1) : "" };
+  }
+
+  /**
+   * `/tab` and `/tab <words>` for the panel window's `tabs` → what the panel does:
+   *   { pick: tab }    `/tab`: the active tab, when it may be the working tab
+   *   { menu: items }  `/tab <words>`: the matching tabs that may be (≤ 9, the ⚡ menu's shape)
+   *   { refuse: text } nothing to pick, with the reason (the first match's, when every match is refused)
+   */
+  function planTabCommand({ arg = "", tabs = [], canvasBase = "", groupOwners = {} } = {}) {
+    const q = String(arg == null ? "" : arg).trim();
+    if (!q) {
+      const active = (tabs || []).find((t) => t && t.active);
+      if (!active) return { refuse: TAB_TEXT.noActive };
+      const why = tabRefusal({ tab: active, canvasBase, groupOwners });
+      return why ? { refuse: why } : { pick: active };
+    }
+    const hits = tabMatches(tabs, q);
+    if (!hits.length) return { refuse: TAB_TEXT.noMatch(q) };
+    const ok = hits.filter((t) => !tabRefusal({ tab: t, canvasBase, groupOwners }));
+    if (!ok.length) return { refuse: tabRefusal({ tab: hits[0], canvasBase, groupOwners }) };
+    return { menu: ok.slice(0, TAB_MENU_MAX).map(tabMenuItem) };
+  }
+
   // --- the context meter (header, beside ☁️): how full the agent's context window is -----------
 
   // Levels (Brett, 2026-12-25: "when context window is large, we should have an indicator so user
@@ -357,5 +447,6 @@
     menuItems, menuQuery, menuKey, moveSelection, composerShortcut, parseCommand, blocker,
     parseModelList, parseSwitchReply, parseResetReply, resetDetail, queuedCounts, withoutAskAnswers,
     replyText, resetMessage, switchMessage,
+    TAB_TEXT, TAB_MENU_MAX, tabRefusal, tabMatches, tabMenuItem, planTabCommand,
   };
 });

@@ -301,3 +301,68 @@ test("contextMeter: percentage and level from usage_update; unusable numbers →
     assert.equal(C.contextMeter(bad), null, JSON.stringify(bad));
   }
 });
+
+// --- /tab (ADR docs/adr/working-tab-decoupled.md §3.3) -------------------------------------------
+
+const CV = "chrome-extension://kata/canvas.html";
+const wtab = (o) => ({ id: 1, index: 0, windowId: 7, groupId: -1, title: "Page", url: "https://example.com/", ...o });
+
+test("parseCommand: /tab and /tab <words> are Katashiro's own; never refused for attachments, a quote or a reply", () => {
+  assert.deepEqual(C.parseCommand("/tab"), { id: "tab", arg: "" });
+  assert.deepEqual(C.parseCommand("/TAB  jira   board "), { id: "tab", arg: "jira board" });
+  assert.deepEqual(C.parseCommand("/tabs"), { id: "unknown", name: "/tabs" });
+  assert.equal(C.parseCommand(" /tab"), null);
+  assert.equal(C.blocker("tab", { connected: false, replying: true, staged: 2, quoted: true, running: true }), null);
+});
+
+test("tabRefusal: http(s) and our canvas tab may be the working tab; the rest say why, in zh-TW", () => {
+  assert.equal(C.tabRefusal({ tab: wtab({}), canvasBase: CV }), null);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "http://localhost:3000/x" }), canvasBase: CV }), null);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: `${CV}?id=cv_000000000001` }), canvasBase: CV }), null);   // Q-C1
+  assert.equal(C.tabRefusal({ tab: wtab({ url: `${CV}?id=cv_000000000001&view=agent` }), canvasBase: CV }), C.TAB_TEXT.ownPage);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "chrome-extension://kata/canvas-gallery.html" }), canvasBase: CV }), C.TAB_TEXT.ownPage);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "chrome-extension://other/popup.html" }), canvasBase: CV }), C.TAB_TEXT.otherExtension);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "chrome://settings/" }), canvasBase: CV }), C.TAB_TEXT.chromePage);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "chrome://newtab/" }), canvasBase: CV }), C.TAB_TEXT.blank);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "about:blank" }), canvasBase: CV }), C.TAB_TEXT.blank);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "" }), canvasBase: CV }), C.TAB_TEXT.blank);
+  assert.equal(C.tabRefusal({ tab: wtab({ url: "file:///tmp/a.html" }), canvasBase: CV }), C.TAB_TEXT.filePage);
+  assert.equal(C.tabRefusal({ tab: null }), C.TAB_TEXT.gone);
+  // another open conversation's group: refused with its title, whatever the page is
+  assert.equal(C.tabRefusal({ tab: wtab({ groupId: 30 }), groupOwners: { 30: "研究 A" } }), C.TAB_TEXT.otherConversation("研究 A"));
+  assert.match(C.TAB_TEXT.otherConversation("研究 A"), /另一段對話「研究 A」/);
+  // a group no other conversation owns (this one's, or the user's own): fine
+  assert.equal(C.tabRefusal({ tab: wtab({ groupId: 31 }), groupOwners: { 30: "研究 A" } }), null);
+  for (const t of Object.values(C.TAB_TEXT)) if (typeof t === "string") assert.doesNotMatch(t, /[这们个设为]/, "Traditional, not Simplified");
+});
+
+test("planTabCommand: /tab picks the active tab; /tab <words> lists matching tabs that may be picked", () => {
+  const tabs = [
+    wtab({ id: 1, index: 0, title: "Inbox", url: "https://mail.example/inbox", active: true }),
+    wtab({ id: 2, index: 1, title: "JIRA board — Sprint 9", url: "https://jira.example/board?token=x" }),
+    wtab({ id: 3, index: 2, title: "Jira settings", url: "chrome://settings/" }),
+    wtab({ id: 4, index: 3, title: "Jira (A's)", url: "https://jira.example/a", groupId: 30 }),
+    wtab({ id: 5, index: 4, title: "Deck", url: `${CV}?id=cv_000000000001` }),
+  ];
+  const owners = { 30: "研究 A" };
+  assert.deepEqual(C.planTabCommand({ arg: "", tabs, canvasBase: CV, groupOwners: owners }), { pick: tabs[0] });
+  assert.deepEqual(C.planTabCommand({ arg: "", tabs: [tabs[2]].map((t) => ({ ...t, active: true })), canvasBase: CV }), { refuse: C.TAB_TEXT.chromePage });
+  assert.deepEqual(C.planTabCommand({ arg: "", tabs: [], canvasBase: CV }), { refuse: C.TAB_TEXT.noActive });
+  const m = C.planTabCommand({ arg: "jira", tabs, canvasBase: CV, groupOwners: owners });
+  assert.deepEqual(m.menu.map((i) => [i.id, i.tabId, i.key]), [["tab:2", 2, "1"]]);
+  assert.equal(m.menu[0].label, "JIRA board — Sprint 9");
+  assert.equal(m.menu[0].desc, "jira.example/board");       // no query in the menu
+  assert.deepEqual(C.planTabCommand({ arg: "deck", tabs, canvasBase: CV }).menu.map((i) => i.desc), ["Katashiro 畫布"]);
+  // every word must match, title or URL
+  assert.deepEqual(C.planTabCommand({ arg: "jira sprint", tabs, canvasBase: CV }).menu.map((i) => i.tabId), [2]);
+  assert.deepEqual(C.planTabCommand({ arg: "nothing", tabs, canvasBase: CV }), { refuse: C.TAB_TEXT.noMatch("nothing") });
+  // all matches refused: the first one's reason
+  assert.deepEqual(C.planTabCommand({ arg: "settings", tabs, canvasBase: CV }), { refuse: C.TAB_TEXT.chromePage });
+  assert.deepEqual(C.planTabCommand({ arg: "(A's)", tabs, canvasBase: CV, groupOwners: owners }), { refuse: C.TAB_TEXT.otherConversation("研究 A") });
+  // at most 9, keyed 1–9, in tab order
+  const many = Array.from({ length: 12 }, (_, i) => wtab({ id: 100 + i, index: 11 - i, title: `Doc ${i}`, url: `https://d.example/${i}` }));
+  const big = C.planTabCommand({ arg: "doc", tabs: many, canvasBase: CV }).menu;
+  assert.equal(big.length, C.TAB_MENU_MAX);
+  assert.deepEqual(big.map((i) => i.key), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  assert.equal(big[0].tabId, 111);                          // index 0
+});
